@@ -29,7 +29,11 @@ jobs:
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       - name: Compilar APK con Buildozer
-        run: buildozer android debug
+        # En el contenedor Buildozer corre como root y pregunta
+        # "Are you sure you want to continue [y/n]?" (sin tty da EOFError):
+        # el 'yes' responde esa pregunta y cualquier Accept? de sdkmanager.
+        run: |
+          yes | buildozer android debug
 
       - name: Subir APK
         uses: actions/upload-artifact@v4
