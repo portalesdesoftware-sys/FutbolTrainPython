@@ -5,72 +5,31 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
-# NOTA: no usar ArtemSBulgakov/buildozer-action@v1 - su Dockerfile agrega el
-# PPA ppa:openjdk-r/ppa y ese PPA no tiene Release para Ubuntu 26.04
-# (resolute), por lo que "apt update" falla con exit 100 (run 48838018532).
-# Aca Buildozer corre directo en el runner, sin ese Docker intermedio.
+# Historial de fallos que llevaron a esta version:
+# - run 48838018532: ArtemSBulgakov/buildozer-action@v1 usa el PPA
+#   ppa:openjdk-r/ppa, sin Release para Ubuntu 26.04 (apt update exit 100).
+# - run 48838883474: a mano en el runner, Buildozer usa su propio SDK
+#   (~/.buildozer/android/platform/android-sdk) sin licencias aceptadas
+#   -> "Accept? (y/N): Skipping..." -> "Aidl not found".
+# - run 48841962288: pre-crear ese SDK rompe la deteccion de sdkmanager
+#   de p4a ("tools/bin/sdkmanager does not exist").
+# Solucion: correr Buildozer dentro de su imagen oficial, que ya trae
+# Android SDK, JDK y licencias preinstalados y probados por Kivy.
 
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    container: ghcr.io/kivy/buildozer:latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Python 3.11
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-
-      - name: Setup Java 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Instalar dependencias del sistema
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            git zip unzip build-essential autoconf libtool pkg-config \
-            zlib1g-dev libffi-dev libssl-dev cmake ccache
-
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          packages: 'platform-tools platforms;android-33 build-tools;33.0.2'
-
-      # Buildozer NO usa el SDK de setup-android: usa ~/.buildozer/android/
-      # platform/android-sdk y ahi las licencias nunca se aceptaron, por eso
-      # sdkmanager respondia "Accept? (y/N): Skipping..." y faltaba aidl
-      # (run 48838883474). Se aceptan/copian licencias en AMBOS SDKs y se
-      # preinstalan platforms/build-tools en el SDK propio de Buildozer.
-      - name: Aceptar licencias de Android (ambos SDKs)
-        run: |
-          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)"
-          echo "sdkmanager: $SDKMANAGER"
-          BZ_SDK="$HOME/.buildozer/android/platform/android-sdk"
-          mkdir -p "$BZ_SDK/licenses"
-          if [ -n "$SDKMANAGER" ]; then
-            yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
-            cp -r "$ANDROID_HOME/licenses/." "$BZ_SDK/licenses/" 2>/dev/null || true
-            yes | "$SDKMANAGER" --sdk_root="$BZ_SDK" --licenses || true
-            yes | "$SDKMANAGER" --sdk_root="$BZ_SDK" "platform-tools" "platforms;android-33" "build-tools;33.0.2" || true
-          fi
-          echo "build-tools en SDK de Buildozer:"
-          ls -la "$BZ_SDK/build-tools" || true
-
-      - name: Instalar Buildozer y Cython
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install "buildozer==1.5.0" "cython==0.29.37" virtualenv
+      - name: Marcar workspace como seguro para git
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       - name: Compilar APK con Buildozer
-        # El 'yes' alimenta cualquier prompt "Accept? (y/N)" de sdkmanager
-        # dentro de Buildozer/p4a (si no, en CI responde N y no instala nada).
-        run: |
-          yes | buildozer android debug
+        run: buildozer android debug
 
       - name: Subir APK
         uses: actions/upload-artifact@v4
