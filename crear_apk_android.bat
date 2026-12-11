@@ -125,9 +125,11 @@ if defined HAY_CAMBIOS git commit -m "FutbolTrain Python - actualizacion para AP
 git branch -M main
 git push -u origin main
 if errorlevel 1 goto error_push
+if defined HAY_CAMBIOS echo [auto] Push enviado: el workflow ya se disparo solo, no se lanza dos veces.
+if defined HAY_CAMBIOS goto esperar_run
 
 echo.
-echo [auto] Lanzando workflow %WORKFLOW% en GitHub Actions...
+echo [auto] Sin cambios nuevos: lanzando workflow %WORKFLOW% en GitHub Actions...
 gh workflow run %WORKFLOW% --repo "%GH_USER%/%GITHUB_REPO%" --ref main
 if errorlevel 1 goto error_dispatch
 timeout /t 8 /nobreak >nul
