@@ -22,7 +22,9 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # Fijo 24.04: ubuntu-latest ya es 26.04, cuyo autoconf/libtool nuevos
+    # rompen el autoreconf de la receta libffi de p4a LT_SYS_SYMBOL_USCORE.
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - name: Checkout
@@ -43,7 +45,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            git zip unzip build-essential autoconf libtool pkg-config \
+            git zip unzip build-essential autoconf automake libtool libtool-bin pkg-config \
             zlib1g-dev libffi-dev libssl-dev cmake ccache
 
       - name: Setup Android SDK
