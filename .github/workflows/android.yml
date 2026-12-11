@@ -41,13 +41,25 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-33 build-tools;33.0.2'
 
-      - name: Aceptar licencias de Android
+      # Buildozer NO usa el SDK de setup-android: usa ~/.buildozer/android/
+      # platform/android-sdk y ahi las licencias nunca se aceptaron, por eso
+      # sdkmanager respondia "Accept? (y/N): Skipping..." y faltaba aidl
+      # (run 48838883474). Se aceptan/copian licencias en AMBOS SDKs y se
+      # preinstalan platforms/build-tools en el SDK propio de Buildozer.
+      - name: Aceptar licencias de Android (ambos SDKs)
         run: |
           SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)"
           echo "sdkmanager: $SDKMANAGER"
+          BZ_SDK="$HOME/.buildozer/android/platform/android-sdk"
+          mkdir -p "$BZ_SDK/licenses"
           if [ -n "$SDKMANAGER" ]; then
-            yes | "$SDKMANAGER" --licenses || true
+            yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
+            cp -r "$ANDROID_HOME/licenses/." "$BZ_SDK/licenses/" 2>/dev/null || true
+            yes | "$SDKMANAGER" --sdk_root="$BZ_SDK" --licenses || true
+            yes | "$SDKMANAGER" --sdk_root="$BZ_SDK" "platform-tools" "platforms;android-33" "build-tools;33.0.2" || true
           fi
+          echo "build-tools en SDK de Buildozer:"
+          ls -la "$BZ_SDK/build-tools" || true
 
       - name: Instalar Buildozer y Cython
         run: |
@@ -55,7 +67,10 @@ jobs:
           python -m pip install "buildozer==1.5.0" "cython==0.29.37" virtualenv
 
       - name: Compilar APK con Buildozer
-        run: buildozer android debug
+        # El 'yes' alimenta cualquier prompt "Accept? (y/N)" de sdkmanager
+        # dentro de Buildozer/p4a (si no, en CI responde N y no instala nada).
+        run: |
+          yes | buildozer android debug
 
       - name: Subir APK
         uses: actions/upload-artifact@v4

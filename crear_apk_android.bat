@@ -118,6 +118,8 @@ goto esperar_run
 :subir_codigo
 echo.
 echo [auto] Subiendo codigo a GitHub...
+set "OLD_RUN_ID="
+for /f "delims=" %%i in ('gh run list --repo %GH_USER%/%GITHUB_REPO% --workflow %WORKFLOW% --limit 1 --json databaseId --jq .[0].databaseId 2^>nul') do set "OLD_RUN_ID=%%i"
 git add -A
 set "HAY_CAMBIOS="
 for /f "delims=" %%i in ('git status --porcelain 2^>nul') do set "HAY_CAMBIOS=1"
@@ -140,16 +142,21 @@ set "INTENTOS=0"
 :buscar_run
 set "RUN_ID="
 for /f "delims=" %%i in ('gh run list --repo %GH_USER%/%GITHUB_REPO% --workflow %WORKFLOW% --limit 1 --json databaseId --jq .[0].databaseId 2^>nul') do set "RUN_ID=%%i"
-if defined RUN_ID goto run_encontrado
+if not defined RUN_ID goto sin_run_nuevo
+if "%RUN_ID%"=="%OLD_RUN_ID%" goto sin_run_nuevo
+goto run_encontrado
+
+:sin_run_nuevo
 set /a INTENTOS+=1
-if %INTENTOS% LSS 3 goto reintentar_buscar
-echo ERROR: no se encontro ningun run del workflow en GitHub.
+if "%INTENTOS%"=="1" echo [auto] Esperando que GitHub registre el run nuevo ^(el ultimo visible puede ser uno anterior^)...
+if %INTENTOS% LSS 18 goto reintentar_buscar
+echo ERROR: GitHub no registro un run nuevo del workflow.
 echo Revisa: https://github.com/%GH_USER%/%GITHUB_REPO%/actions
 pause
 exit /b 1
 
 :reintentar_buscar
-timeout /t 5 /nobreak >nul
+timeout /t 10 /nobreak >nul
 goto buscar_run
 
 :run_encontrado
