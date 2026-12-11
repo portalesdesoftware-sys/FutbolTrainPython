@@ -45,7 +45,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            git zip unzip build-essential autoconf automake libtool libtool-bin pkg-config \
+            git zip unzip build-essential autoconf automake libtool libtool-bin libltdl-dev pkg-config \
             zlib1g-dev libffi-dev libssl-dev cmake ccache
 
       - name: Setup Android SDK
@@ -72,25 +72,10 @@ jobs:
         # cuando instala build-tools en su propio SDK recien descargado.
         # libffi: su autoreconf fallaba con
         # "configure.ac:215: error: possibly undefined macro: LT_SYS_SYMBOL_USCORE"
-        # (runs 48843554276 y 48844982725) aunque libtool 2.4.7 esta
-        # instalado: el aclocal que encuentra la receta no ve las macros de
-        # libtool. Se diagnostica y se copian las macros al aclocal dir.
-        env:
-          ACLOCAL_PATH: /usr/share/aclocal
+        # (runs 48843554276, 48844982725 y 48846034870). Causa segun el
+        # docstring de la receta libffi de p4a: ese macro lo define el
+        # paquete libltdl-dev, que no estaba en la lista de apt.
         run: |
-          echo "--- diagnostico autotools ---"
-          which aclocal autoconf libtoolize || true
-          aclocal --version | head -1 || true
-          echo "aclocal dir: $(aclocal --print-ac-dir 2>/dev/null || echo ?)"
-          ls -la /usr/share/aclocal/libtool.m4 2>&1 || true
-          grep -c LT_SYS_SYMBOL_USCORE /usr/share/aclocal/libtool.m4 2>/dev/null || true
-          ACDIR="$(aclocal --print-ac-dir 2>/dev/null || true)"
-          if [ -n "$ACDIR" ] && [ ! -f "$ACDIR/libtool.m4" ] && [ -f /usr/share/aclocal/libtool.m4 ]; then
-            echo "Copiando macros libtool a $ACDIR"
-            sudo cp /usr/share/aclocal/libtool.m4 /usr/share/aclocal/lt*.m4 "$ACDIR"/ 2>/dev/null || true
-          fi
-          export ACLOCAL_PATH=/usr/share/aclocal
-          echo "--- compilando ---"
           yes | buildozer android debug
 
       - name: Subir APK
