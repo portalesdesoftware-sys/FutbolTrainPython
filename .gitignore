@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.buildozer/
+bin/
+*.apk
+*.aab
+progress.json
+.venv/
+.venv-buildozer/
+APK_salida/
+FutbolTrain.apk
