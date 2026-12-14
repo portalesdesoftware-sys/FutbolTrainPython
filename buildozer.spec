@@ -18,7 +18,9 @@ android.permissions = INTERNET
 android.api = 33
 android.minapi = 21
 android.ndk = 25b
-android.arch = arm64-v8a, armeabi-v7a
+# android.archs (no android.arch): verificado en buildozer 1.5.0
+# (targets/android.py:72-81 pide migrar de android.arch a android.archs).
+android.archs = arm64-v8a, armeabi-v7a
 android.allow_backup = True
 # Clave verificada en buildozer 1.5.0 (targets/android.py:644): sin esto
 # Buildozer clona p4a "master" (2026: Python 3.14 + autotools nuevos que

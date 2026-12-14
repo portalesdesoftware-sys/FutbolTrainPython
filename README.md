@@ -11,11 +11,15 @@ Mismo contenido que la versión anterior:
 
 ```
 FutbolTrainPython/
-├── main.py            # App Kivy completa (6 pantallas)
-├── trainings.py       # Datos de entrenamientos por posición
-├── storage.py         # Progreso local (completados, racha, nombre)
-├── buildozer.spec     # Configuración para generar el APK
-├── requirements.txt   # kivy==2.3.0
+├── main.py                  # Solo arranque de la app
+├── core/
+│   ├── trainings.py         # Datos de entrenamientos por posición
+│   └── storage.py           # Progreso local (progress.json, compatible)
+├── ui/
+│   ├── widgets.py           # Widgets responsive y helpers visuales
+│   └── screens.py           # Inicio, Posiciones, Entrenamiento, Detalle, Progreso, Perfil
+├── buildozer.spec           # Configuración para generar el APK
+├── requirements.txt         # kivy==2.3.0
 └── .github/workflows/android.yml  # Compila el APK en la nube (GitHub)
 ```
 
