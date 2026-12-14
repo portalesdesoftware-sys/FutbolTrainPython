@@ -134,7 +134,10 @@ def main():
                         if snap["distance_m"] > 0:
                             xp, titulos = store.add_gps_session(
                                 snap["distance_m"], snap["elapsed_s"],
-                                session_id=session["id"] or None)
+                                session_id=session["id"] or None,
+                                max_speed_mps=snap["max_speed_mps"],
+                                route=snap["route"], source="gps",
+                                finished_at=now)
                         state["finalized"] = True
                         tracker.finish(now)
                         make_snapshot({

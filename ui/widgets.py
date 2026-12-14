@@ -437,3 +437,84 @@ class RouteCanvas(Widget):
         ex, ey = pts[-1]
         self._end.pos = (ex - dot / 2, ey - dot / 2)
         self._end.size = (dot, dot)
+
+
+class BarChart(FloatLayout):
+    """
+    Gráfico de barras de los últimos 7 días (Fase 4), dibujado en canvas.
+    set_series([{date, distance_m, label}, ...], today_index): la barra
+    del día actual va en ámbar y las demás en azul. Responsive: las
+    barras ocupan el ancho disponible (slot = width / 7).
+    """
+
+    def __init__(self, **kw):
+        kw.setdefault("size_hint_y", None)
+        kw.setdefault("height", dp(190))
+        super().__init__(**kw)
+        self._days = []
+        self._today_index = -1
+        with self.canvas:
+            self._track_col = Color(*rgba("#e2e8f0"))
+            self._tracks = [RoundedRectangle(radius=[dp(8)] * 4)
+                            for _ in range(7)]
+            self._bar_cols = []
+            self._bars = []
+            for _ in range(7):
+                self._bar_cols.append(Color(*rgba(PRIMARY)))
+                self._bars.append(RoundedRectangle(radius=[dp(8)] * 4))
+        self._val_labels = []
+        self._day_labels = []
+        for _ in range(7):
+            val = Label(text="", font_size=sp(11), bold=True,
+                        color=rgba(PRIMARY), halign="center", valign="middle")
+            self.add_widget(val)
+            self._val_labels.append(val)
+            day = Label(text="", font_size=sp(11), bold=True,
+                        color=rgba(MUTED), halign="center", valign="middle")
+            self.add_widget(day)
+            self._day_labels.append(day)
+        self.bind(pos=self._upd, size=self._upd)
+        self._upd()
+
+    def set_series(self, days, today_index=-1):
+        self._days = list(days)[:7]
+        self._today_index = today_index
+        self._upd()
+
+    def _upd(self, *a):
+        if self.width <= 0 or self.height <= 0:
+            return
+        slot_w = self.width / 7.0
+        bottom = self.pos[1] + dp(30)
+        top = self.pos[1] + self.height - dp(30)
+        plot_h = max(top - bottom, dp(20))
+        bar_w = min(slot_w * 0.62, dp(44))
+        distances = [float(d.get("distance_m", 0) or 0) for d in self._days]
+        max_d = max(distances) if distances else 0.0
+        for i in range(7):
+            day = self._days[i] if i < len(self._days) else {}
+            dist = float(day.get("distance_m", 0) or 0)
+            cx = self.pos[0] + slot_w * i + slot_w / 2.0
+            self._tracks[i].pos = (cx - bar_w / 2, bottom)
+            self._tracks[i].size = (bar_w, plot_h)
+            frac = (dist / max_d) if max_d > 0 else 0.0
+            bh = max(plot_h * frac, dp(5)) if dist > 0 else dp(5)
+            self._bars[i].pos = (cx - bar_w / 2, bottom)
+            self._bars[i].size = (bar_w, bh)
+            self._bar_cols[i].rgba = rgba(ACCENT if i == self._today_index
+                                          else PRIMARY)
+            val_lbl = self._val_labels[i]
+            if dist >= 1000:
+                val_lbl.text = "%.1f km" % (dist / 1000.0)
+            elif dist > 0:
+                val_lbl.text = "%.0f m" % dist
+            else:
+                val_lbl.text = ""
+            val_lbl.pos = (self.pos[0] + slot_w * i, bottom + bh + dp(2))
+            val_lbl.size = (slot_w, dp(18))
+            val_lbl.text_size = val_lbl.size
+            day_lbl = self._day_labels[i]
+            day_lbl.text = day.get("label", "")
+            day_lbl.pos = (self.pos[0] + slot_w * i, self.pos[1] + dp(4))
+            day_lbl.size = (slot_w, dp(20))
+            day_lbl.text_size = day_lbl.size

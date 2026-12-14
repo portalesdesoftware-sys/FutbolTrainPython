@@ -48,6 +48,8 @@ python -m unittest discover -s tests -v
 
 **Fase 3 — segundo plano en Android:** al pulsar Iniciar en el celular se lanza `ServiceGps`, un servicio en primer plano (proceso `:service_gps`, notificación «Registrando recorrido GPS…») que sigue midiendo con la pantalla apagada. La actividad solo manda comandos por `gps_command.json` y lee `gps_live.json` (snapshot que publica el servicio); al finalizar, el servicio guarda la sesión **una sola vez** por `session_id`, y si el servicio muere a mitad de camino, al volver a la app la sesión se recupera desde el último snapshot. Permisos: ubicación precisa/aproximada (runtime), `POST_NOTIFICATIONS` (Android 13+, para ver la notificación en la bandeja; el servicio corre igual sin ella), `WAKE_LOCK` y `FOREGROUND_SERVICE`/`FOREGROUND_SERVICE_LOCATION` en el manifest.
 
+**Fase 4 — historial y estadísticas:** cada sesión GPS guarda fecha, distancia, tiempo, velocidad media/máxima, ruta y origen (`gps`/`simulado_pc`) en `progress.json`. La pantalla Progreso muestra resumen de esta semana y este mes (con la comparación anterior), gráfico de barras de los últimos 7 días, récords (mejor distancia, mejor día, sesión más larga, velocidad máxima), historial de las últimas sesiones y la **meta semanal** en metros (editable en Perfil, default 10 km). Las sesiones anteriores a la Fase 4 se migran desde el log liviano sin duplicar.
+
 ## 2) Generar el APK con un doble clic: `crear_apk_android.bat` (GitHub Actions)
 
 En la carpeta del proyecto haz doble clic en **`crear_apk_android.bat`**. No compila en tu PC: usa la nube de GitHub.

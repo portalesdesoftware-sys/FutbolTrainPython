@@ -16,17 +16,50 @@ from datetime import date
 
 from core.progression import (ACHIEVEMENTS, level_for_xp, mission_progress,
                               rank_for_level, weekly_missions, weekly_stats)
+from core.stats import (build_history, daily_series, goal_progress,
+                        month_summary, records_summary, week_summary)
 from core.trainings import (CATEGORY_COLORS, CATEGORY_LABELS, POSITIONS,
                             POSITION_BY_KEY, TRAININGS_BY_POSITION)
 from ui.widgets import (ACCENT, BG, CARD, DANGER, DANGER_SOFT, MUTED,
                         PRIMARY, PRIMARY_SOFT, SUCCESS, TEXT, WARNING,
-                        Avatar, ChipLabel, CircleButton, FancyProgressBar,
+                        Avatar, BarChart, ChipLabel, CircleButton, FancyProgressBar,
                         RoundedButton, RoundedCard, app, bottom_nav, header,
                         make_tappable, mk_label, rgba, screen_root,
                         scroll_content, section_title)
 
 POS_PREFIX = {"portero": "p-", "defensa": "d-",
               "centrocampista": "m-", "delantero": "dl-"}
+
+_WEEKDAYS_ES = ["lunes", "martes", "miércoles", "jueves", "viernes",
+                "sábado", "domingo"]
+_MONTHS_ES = ["enero", "febrero", "marzo", "abril", "mayo", "junio",
+              "julio", "agosto", "septiembre", "octubre", "noviembre",
+              "diciembre"]
+
+
+def _fmt_km_hist(mts):
+    mts = float(mts or 0)
+    if mts >= 1000:
+        return "%.2f km" % (mts / 1000.0)
+    return "%.0f m" % mts
+
+
+def _fmt_tiempo_hist(segundos):
+    total = int(round(float(segundos or 0)))
+    h, resto = divmod(total, 3600)
+    m, s = divmod(resto, 60)
+    if h:
+        return "%d:%02d:%02d" % (h, m, s)
+    return "%02d:%02d" % (m, s)
+
+
+def _fmt_fecha_hist(fecha_iso):
+    try:
+        d = date.fromisoformat(str(fecha_iso))
+    except Exception:
+        return str(fecha_iso or "-")
+    return "%s %d %s %d" % (_WEEKDAYS_ES[d.weekday()], d.day,
+                            _MONTHS_ES[d.month - 1], d.year)
 
 
 def position_card(pos, on_tap):
@@ -450,6 +483,62 @@ class ProgressScreen(Screen):
             grid.add_widget(tile)
         self.content.add_widget(grid)
 
+        # --- Fase 4: resumen, meta semanal, gráfica, récords e historial ---
+        self.content.add_widget(section_title("Resumen"))
+        summary_row = BoxLayout(orientation="horizontal", spacing=dp(10),
+                                size_hint_y=None, height=dp(96))
+        self.lbl_week_val = mk_label("-", size=21, bold=True, halign="center")
+        self.lbl_week_sub = mk_label("", size=11, color=MUTED, halign="center")
+        self.lbl_month_val = mk_label("-", size=21, bold=True, halign="center")
+        self.lbl_month_sub = mk_label("", size=11, color=MUTED, halign="center")
+        for val, sub, cap in (
+                (self.lbl_week_val, self.lbl_week_sub, "ESTA SEMANA"),
+                (self.lbl_month_val, self.lbl_month_sub, "ESTE MES")):
+            tile = RoundedCard(orientation="vertical", spacing=dp(2),
+                               padding=(dp(10), dp(10)), size_hint_y=None)
+            tile.add_widget(mk_label(cap, size=10, bold=True, color=MUTED,
+                                     halign="center"))
+            tile.add_widget(val)
+            tile.add_widget(sub)
+            summary_row.add_widget(tile)
+        self.content.add_widget(summary_row)
+
+        meta_card = RoundedCard(orientation="vertical", spacing=dp(6),
+                                padding=(dp(16), dp(12)), size_hint_y=None)
+        meta_top = BoxLayout(orientation="horizontal", size_hint_y=None,
+                             height=dp(24))
+        meta_top.add_widget(mk_label("Meta semanal", size=15, bold=True))
+        self.lbl_meta_pct = mk_label("", size=14, bold=True, color=ACCENT,
+                                     halign="right")
+        meta_top.add_widget(self.lbl_meta_pct)
+        meta_card.add_widget(meta_top)
+        self.meta_bar = FancyProgressBar(color_hex=ACCENT, height=dp(9))
+        meta_card.add_widget(self.meta_bar)
+        self.lbl_meta_text = mk_label("", size=13, color=MUTED)
+        meta_card.add_widget(self.lbl_meta_text)
+        meta_card.bind(minimum_height=meta_card.setter("height"))
+        self.content.add_widget(meta_card)
+
+        self.content.add_widget(section_title("Últimos 7 días"))
+        chart_card = RoundedCard(orientation="vertical",
+                                 padding=(dp(12), dp(10)),
+                                 size_hint_y=None, height=dp(216))
+        self.chart = BarChart(size_hint=(1, 1))
+        chart_card.add_widget(self.chart)
+        self.content.add_widget(chart_card)
+
+        self.content.add_widget(section_title("Récords"))
+        self.records_list = BoxLayout(orientation="vertical", spacing=dp(10),
+                                      size_hint_y=None)
+        self.records_list.bind(minimum_height=self.records_list.setter("height"))
+        self.content.add_widget(self.records_list)
+
+        self.content.add_widget(section_title("Historial"))
+        self.history_list = BoxLayout(orientation="vertical", spacing=dp(10),
+                                      size_hint_y=None)
+        self.history_list.bind(minimum_height=self.history_list.setter("height"))
+        self.content.add_widget(self.history_list)
+
         self.content.add_widget(section_title("Progreso por posición"))
         self.pos_progress = BoxLayout(orientation="vertical", spacing=dp(12),
                                       size_hint_y=None)
@@ -543,6 +632,109 @@ class ProgressScreen(Screen):
         ok, _xp, _titulos = app().store.claim_mission(instance_id)
         if ok:
             self.on_enter()
+
+    def _refresh_history(self):
+        """Resumen semana/mes, meta, gráfica de 7 días, récords e historial."""
+        store = app().store
+        hoy = date.today()
+        history = build_history(store.data)
+
+        semana = week_summary(history, hoy)
+        mes = month_summary(history, hoy)
+        self.lbl_week_val.text = _fmt_km_hist(semana["current"]["distance_m"])
+        self.lbl_week_sub.text = "%d sesiones · antes %s" % (
+            semana["current"]["sessions"],
+            _fmt_km_hist(semana["previous"]["distance_m"]))
+        self.lbl_month_val.text = _fmt_km_hist(mes["current"]["distance_m"])
+        self.lbl_month_sub.text = "%d sesiones · antes %s" % (
+            mes["current"]["sessions"],
+            _fmt_km_hist(mes["previous"]["distance_m"]))
+
+        meta = goal_progress(store.data, history, hoy)
+        self.meta_bar.set_value(meta["current_m"], meta["goal_m"])
+        self.lbl_meta_pct.text = "%d%%" % int(round(min(meta["fraction"], 1.0) * 100))
+        self.lbl_meta_text.text = "%s de %s esta semana%s" % (
+            _fmt_km_hist(meta["current_m"]), _fmt_km_hist(meta["goal_m"]),
+            " · ¡Meta cumplida!" if meta["complete"] else "")
+
+        series = daily_series(history, hoy, 7)
+        today_idx = -1
+        for i, d in enumerate(series):
+            try:
+                d["label"] = "LMXJVSD"[date.fromisoformat(d["date"]).weekday()]
+            except Exception:
+                d["label"] = ""
+            if d["date"] == hoy.isoformat():
+                today_idx = i
+        self.chart.set_series(series, today_idx)
+
+        records = records_summary(history)
+        self.records_list.clear_widgets()
+        if not history:
+            self.records_list.add_widget(mk_label(
+                "Todavía no hay sesiones registradas. Salí a entrenar "
+                "con el tracker GPS.", size=13, color=MUTED, halign="center"))
+        else:
+            filas = [
+                ("Mejor distancia (una sesión)",
+                 _fmt_km_hist(records["best_distance"]["value"]),
+                 _fmt_fecha_hist(records["best_distance"]["date"])),
+                ("Mejor día",
+                 _fmt_km_hist(records["best_day"]["value_m"]),
+                 _fmt_fecha_hist(records["best_day"]["date"])),
+                ("Sesión más larga",
+                 _fmt_tiempo_hist(records["longest"]["value"]),
+                 _fmt_fecha_hist(records["longest"]["date"])),
+                ("Velocidad máxima",
+                 "%.1f km/h" % (records["max_speed"]["value"] * 3.6),
+                 _fmt_fecha_hist(records["max_speed"]["date"])),
+            ]
+            for titulo, valor, sub in filas:
+                card = RoundedCard(orientation="horizontal", spacing=dp(12),
+                                   padding=(dp(12), dp(10)), size_hint_y=None)
+                tile = RoundedCard(bg=PRIMARY_SOFT, radius=22, shadow=False,
+                                   orientation="vertical",
+                                   padding=(dp(2), dp(9)),
+                                   size_hint=(None, None), size=(dp(44), dp(44)))
+                tile.add_widget(mk_label("★", size=18, bold=True, color=PRIMARY,
+                                         halign="center"))
+                card.add_widget(tile)
+                texts = BoxLayout(orientation="vertical", spacing=dp(2),
+                                  size_hint_y=None)
+                texts.add_widget(mk_label(titulo, size=12, bold=True, color=MUTED))
+                texts.add_widget(mk_label(valor, size=17, bold=True, color=TEXT))
+                texts.add_widget(mk_label(sub, size=12, color=MUTED))
+                texts.bind(minimum_height=texts.setter("height"))
+                card.add_widget(texts)
+                card.bind(minimum_height=card.setter("height"))
+                self.records_list.add_widget(card)
+
+        self.history_list.clear_widgets()
+        if not history:
+            self.history_list.add_widget(mk_label(
+                "Tus sesiones aparecerán acá cuando registres con GPS.",
+                size=13, color=MUTED, halign="center"))
+        else:
+            for s in reversed(history[-20:]):
+                card = RoundedCard(orientation="vertical", spacing=dp(4),
+                                   padding=(dp(14), dp(12)), size_hint_y=None)
+                top = BoxLayout(orientation="horizontal", size_hint_y=None,
+                                height=dp(24))
+                top.add_widget(mk_label(_fmt_fecha_hist(s["date"]),
+                                        size=15, bold=True))
+                top.add_widget(mk_label(_fmt_km_hist(s["distance_m"]),
+                                        size=16, bold=True, color=PRIMARY,
+                                        halign="right"))
+                card.add_widget(top)
+                origen = "simulado" if s.get("source") == "simulado_pc" else "GPS"
+                card.add_widget(mk_label(
+                    "%s · máx %.1f km/h · %d puntos de ruta · %s" % (
+                        _fmt_tiempo_hist(s["elapsed_s"]),
+                        s["max_speed_mps"] * 3.6, len(s.get("route") or []),
+                        origen),
+                    size=12, color=MUTED))
+                card.bind(minimum_height=card.setter("height"))
+                self.history_list.add_widget(card)
 
     def _refresh_progression(self):
         store = app().store
@@ -656,6 +848,7 @@ class ProgressScreen(Screen):
             card.bind(minimum_height=card.setter("height"))
             self.pos_progress.add_widget(card)
         self._refresh_progression()
+        self._refresh_history()
 
 
 # ---------------------------------------------------------------- Perfil
@@ -695,6 +888,12 @@ class ProfileScreen(Screen):
             cursor_color=rgba(PRIMARY), multiline=False, input_type="number",
             size_hint_y=None, height=dp(54), padding=(dp(12), dp(14)))
         card.add_widget(self.input_weight)
+        card.add_widget(mk_label("META SEMANAL (KM)", size=11, bold=True, color=MUTED))
+        self.input_goal = TextInput(
+            text="10", font_size=sp(16), foreground_color=rgba(TEXT),
+            cursor_color=rgba(PRIMARY), multiline=False, input_type="number",
+            size_hint_y=None, height=dp(54), padding=(dp(12), dp(14)))
+        card.add_widget(self.input_goal)
         card.add_widget(mk_label(
             "Se usa para estimar las calorías del tracker GPS.",
             size=12, color=MUTED))
@@ -733,9 +932,15 @@ class ProfileScreen(Screen):
 
     def _save(self, *a):
         store = app().store
-        if not store.set_weight(self.input_weight.text):
+        peso_ok = store.set_weight(self.input_weight.text)
+        meta_ok = store.set_weekly_goal_km(self.input_goal.text)
+        if not peso_ok:
             self.lbl_saved.color = rgba(DANGER)
             self.lbl_saved.text = "Revisa el peso: debe estar entre 20 y 300 kg."
+            return
+        if not meta_ok:
+            self.lbl_saved.color = rgba(DANGER)
+            self.lbl_saved.text = "Revisa la meta semanal: entre 1 y 200 km."
             return
         name = self.input_name.text.strip() or "Jugador"
         store.set_name(name)
@@ -752,3 +957,8 @@ class ProfileScreen(Screen):
         except (TypeError, ValueError):
             w = 70.0
         self.input_weight.text = ("%g" % w)
+        try:
+            g = float(app().store.data.get("weekly_goal_m", 10000.0) or 10000.0) / 1000.0
+        except (TypeError, ValueError):
+            g = 10.0
+        self.input_goal.text = ("%g" % g)

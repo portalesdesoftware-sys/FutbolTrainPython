@@ -347,7 +347,10 @@ class TrackerScreen(Screen):
         xp, titulos = (0, [])
         if dist > 0:
             xp, titulos = app().store.add_gps_session(
-                dist, elapsed, session_id=snap.get("session_id") or None)
+                dist, elapsed, session_id=snap.get("session_id") or None,
+                max_speed_mps=float(snap.get("max_speed_mps", 0) or 0),
+                route=snap.get("route") or [], source="gps",
+                finished_at=now)
         recovered = dict(snap)
         recovered.update({
             "state": "finished",
@@ -449,7 +452,9 @@ class TrackerScreen(Screen):
         self._set_keep_screen_on(False)
         if snap["distance_m"] > 0:
             xp, titulos = app().store.add_gps_session(
-                snap["distance_m"], snap["elapsed_s"])
+                snap["distance_m"], snap["elapsed_s"],
+                max_speed_mps=snap["max_speed_mps"], route=snap["route"],
+                source="simulado_pc", finished_at=now)
             msg = "Sesión finalizada: %s en %s · +%d XP" % (
                 _fmt_distancia(snap["distance_m"]),
                 _fmt_tiempo(snap["elapsed_s"]), xp)

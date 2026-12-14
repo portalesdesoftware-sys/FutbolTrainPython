@@ -16,7 +16,8 @@ monolítica, para no perder el progreso ya guardado:
 """
 import json
 import os
-from datetime import date, timedelta
+import time
+from datetime import date, datetime, timedelta
 
 from core.progression import (ACHIEVEMENT_BY_ID, BLOCK_BONUS_XP,
                               DAILY_CATEGORY_BONUS_XP, EXERCISE_INDEX,
@@ -47,7 +48,10 @@ def _default():
             "gps_best_distance_m": 0.0,
             "gps_sessions_log": [],
             "gps_finalized_sessions": [],
-            "mission_claims": {}}
+            "mission_claims": {},
+            # Fase 4 (aditivo): historial rico de sesiones y meta semanal.
+            "sessions": [],
+            "weekly_goal_m": 10000.0}
 
 
 
@@ -56,6 +60,23 @@ def _parse_fecha(valor):
         return date.fromisoformat(str(valor))
     except Exception:
         return None
+
+
+def _thin_route(route, max_points=2000):
+    """Sanea y adelgaza la ruta para guardarla (máx. `max_points` puntos)."""
+    clean = []
+    for pt in (route or []):
+        try:
+            clean.append([float(pt[0]), float(pt[1])])
+        except Exception:
+            continue
+    if len(clean) <= max_points:
+        return clean
+    step = -(-len(clean) // max_points)  # ceil
+    thinned = clean[::step]
+    if thinned[-1] != clean[-1]:
+        thinned.append(clean[-1])
+    return thinned
 
 
 class ProgressStore:
@@ -276,7 +297,9 @@ class ProgressStore:
         self.save()
         return (True, MISSION_XP, titles)
 
-    def add_gps_session(self, distance_m, elapsed_s, session_id=None):
+    def add_gps_session(self, distance_m, elapsed_s, session_id=None,
+                        max_speed_mps=0.0, route=None, source="gps",
+                        finished_at=None):
         """
         Registra una sesión GPS finalizada: totales, mejor distancia,
         XP por distancia/tiempo y logros. Devuelve (xp, titulos_nuevos).
@@ -311,9 +334,45 @@ class ProgressStore:
         })
         if session_id:
             finalized.append(session_id)
+        # Historial rico (Fase 4): fecha, velocidades y ruta de la sesión.
+        try:
+            finished_ts = float(finished_at) if finished_at else time.time()
+            fecha_iso = datetime.fromtimestamp(finished_ts).date().isoformat()
+        except Exception:
+            finished_ts = time.time()
+            fecha_iso = date.today().isoformat()
+        self.data.setdefault("sessions", []).append({
+            "id": session_id or ("local-%s" % time.time_ns()),
+            "date": fecha_iso,
+            "finished_at": finished_ts,
+            "distance_m": dist,
+            "elapsed_s": elapsed,
+            "avg_speed_mps": (dist / elapsed if elapsed > 0 else 0.0),
+            "max_speed_mps": float(max_speed_mps or 0),
+            "route": _thin_route(route),
+            "source": source or "gps",
+        })
         titles = self._sync_achievements()
         self.save()
         return (xp, titles)
+
+    def set_weekly_goal_m(self, meters):
+        """Meta semanal de distancia en metros (válido: 1 a 200 km)."""
+        try:
+            m = float(str(meters).replace(",", "."))
+        except (TypeError, ValueError):
+            return False
+        if not (1000.0 <= m <= 200000.0):
+            return False
+        self.data["weekly_goal_m"] = m
+        self.save()
+        return True
+
+    def set_weekly_goal_km(self, km):
+        try:
+            return self.set_weekly_goal_m(float(str(km).replace(",", ".")) * 1000.0)
+        except (TypeError, ValueError):
+            return False
 
     def reset(self):
         name = self.data.get("player_name", "Jugador")
