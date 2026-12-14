@@ -112,8 +112,8 @@ class HomeScreen(Screen):
                                padding=(dp(16), dp(14)), size_hint_y=None)
         gps_card.add_widget(mk_label("Tracker GPS", size=17, bold=True))
         gps_card.add_widget(mk_label(
-            "Registra distancia, tiempo, ritmo y la ruta en pantalla "
-            "mientras entrenas.", size=13, color=MUTED))
+            "Registra distancia, ritmo y ruta también con la pantalla "
+            "apagada (servicio en segundo plano).", size=13, color=MUTED))
         btn_gps = RoundedButton(bg=SUCCESS, radius=14, text="Abrir tracker GPS",
                                 font_size=sp(15), size_hint_y=None,
                                 height=dp(50))

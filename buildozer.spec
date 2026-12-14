@@ -18,7 +18,8 @@ fullscreen = 0
 
 # Android
 # Fase 2: ubicación (runtime + manifest) y WakeLock (pantalla encendida).
-android.permissions = INTERNET,ACCESS_FINE_LOCATION,ACCESS_COARSE_LOCATION,WAKE_LOCK
+# Fase 3: servicio en primer plano (gps) + notificación.
+android.permissions = INTERNET,ACCESS_FINE_LOCATION,ACCESS_COARSE_LOCATION,WAKE_LOCK,FOREGROUND_SERVICE,FOREGROUND_SERVICE_LOCATION,POST_NOTIFICATIONS
 android.api = 33
 android.minapi = 21
 android.ndk = 25b
@@ -31,6 +32,12 @@ android.allow_backup = True
 # rompen la receta libffi con LT_SYS_SYMBOL_USCORE). v2024.01.21 es el
 # ultimo release de p4a y es coherente con kivy==2.3.0, NDK 25b y API 33.
 p4a.branch = v2024.01.21
+# Servicio en primer plano (Fase 3): formato verificado en p4a
+# (bootstraps/common/build/build.py:466-490 y Service.tmpl.java):
+# services = nombre:entrypoint:[foreground]
+# Genera la clase Java com.futboltrain.futboltrain.ServiceGps en el
+# proceso :service_gps, con notificación foreground automática.
+services = gps:service/gps_main.py:foreground
 
 [buildozer]
 log_level = 2

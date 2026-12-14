@@ -193,4 +193,8 @@ class Tracker:
             "calories_kcal": self.calories_kcal(weight_kg),
             "last_accuracy_m": self.last_accuracy_m,
             "route": list(self.route),
+            # Para que otra pantalla/proceso recompute el tiempo en vivo
+            # entre escrituras del snapshot (Fase 3, servicio en segundo plano).
+            "segment_start": self._segment_start,
+            "accum_s": self._accum_s,
         }

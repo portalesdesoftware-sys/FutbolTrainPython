@@ -1,15 +1,15 @@
 # -*- coding: utf-8 -*-
 """
-Pantalla Tracker GPS (Fase 2): registro de distancia con la app abierta.
+Pantalla Tracker GPS.
 
-- Android: GPS real con plyer (permisos de ubicación en tiempo de
-  ejecución vía android.permissions, la receta `android` de p4a que se
-  incluye explícita en buildozer.spec).
-- PC: ruta simulada (core.gps_provider.simulated_route) para probar
-  sin GPS real.
-- Mientras registra: pantalla encendida (FLAG_KEEP_SCREEN_ON) y
-  WakeLock parcial (PARTIAL_WAKE_LOCK), liberados al finalizar.
+Fase 2: registro con la app abierta (plyer en Android / simulación en PC).
+Fase 3: en Android el registro corre en un servicio en primer plano
+(proceso :service_gps de p4a, service/gps_main.py) con notificación;
+la pantalla solo envía comandos (gps_command.json) y muestra el
+snapshot que publica el servicio (gps_live.json), así sigue midiendo
+con la pantalla apagada y no se duplican ni se pierden datos al volver.
 """
+import os
 import time
 
 from kivy.clock import Clock
@@ -18,6 +18,7 @@ from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.screenmanager import Screen
 
 from core.gps_provider import PlyerProvider, is_android, simulated_route
+from core.live_session import (read_snapshot, write_command, write_snapshot)
 from core.tracker import Tracker
 from ui.widgets import (ACCENT, DANGER, DANGER_SOFT, MUTED, PRIMARY,
                         PRIMARY_SOFT, SUCCESS, SUCCESS_SOFT, WARNING,
@@ -31,6 +32,10 @@ _STATE_LABELS = {
     "paused": "En pausa",
     "finished": "Finalizado",
 }
+
+# Si el snapshot no se actualiza en este lapso, el servicio murió:
+# la sesión se recupera una sola vez (dedupe por session_id en storage).
+STALE_SNAPSHOT_S = 15.0
 
 
 def _fmt_distancia(mts):
@@ -55,25 +60,32 @@ def _fmt_ritmo(pace_min_km):
     return "%d:%02d" % (total // 60, total % 60)
 
 
+def _fmt_peso(w):
+    return "%g" % float(w)
+
+
 class TrackerScreen(Screen):
     def __init__(self, **kw):
         super().__init__(**kw)
-        self.tracker = Tracker()
+        self.tracker = Tracker()          # solo se usa en modo PC simulado
         self._provider = None
         self._sim_iter = None
         self._sim_event = None
         self._simulated = False
         self._provider_status_text = ""
         self._wakelock = None
+        # Fase 3 (servicio en segundo plano)
+        self._service_active = False
+        self._session_id = ""
+        self._poll_event = None
 
         root = screen_root()
         root.add_widget(header(
-            "Tracker GPS", "Registra tu recorrido con la app abierta",
+            "Tracker GPS", "Registra tu recorrido (también en segundo plano)",
             on_back=lambda: setattr(self.manager, "current", "home")))
         self.scroll, content = scroll_content()
         self.content = content
 
-        # Estado + señal
         state_card = RoundedCard(orientation="vertical", spacing=dp(4),
                                  padding=(dp(16), dp(14)), size_hint_y=None)
         state_card.bind(minimum_height=state_card.setter("height"))
@@ -90,18 +102,14 @@ class TrackerScreen(Screen):
                          ("ritmo", "calorias")):
             row = BoxLayout(orientation="horizontal", spacing=dp(10),
                             size_hint_y=None, height=dp(92))
-            for key, caption, accent in (
-                    (row_keys[0], self._caption(row_keys[0]),
-                     self._accent(row_keys[0])),
-                    (row_keys[1], self._caption(row_keys[1]),
-                     self._accent(row_keys[1]))):
+            for key in row_keys:
                 tile = RoundedCard(orientation="vertical", spacing=dp(2),
                                    padding=(dp(10), dp(10)), size_hint_y=None)
-                strip = RoundedCard(bg=accent, radius=3, shadow=False,
+                strip = RoundedCard(bg=self._accent(key), radius=3, shadow=False,
                                     size_hint=(None, None),
                                     size=(dp(26), dp(5)))
                 tile.add_widget(strip)
-                tile.add_widget(mk_label(caption, size=10, bold=True,
+                tile.add_widget(mk_label(self._caption(key), size=10, bold=True,
                                          color=MUTED))
                 val = mk_label("-", size=20, bold=True, halign="center")
                 self.vals[key] = val
@@ -109,7 +117,6 @@ class TrackerScreen(Screen):
                 row.add_widget(tile)
             content.add_widget(row)
 
-        # Ruta en canvas (sin mapas online)
         content.add_widget(section_title("Ruta"))
         route_card = RoundedCard(orientation="vertical",
                                  padding=(dp(8), dp(8)),
@@ -121,7 +128,6 @@ class TrackerScreen(Screen):
         self.lbl_weight = mk_label("", size=12, color=MUTED, halign="center")
         content.add_widget(self.lbl_weight)
 
-        # Botones de acción
         self._btns = {}
         self._btn_styles = {}
         rows = BoxLayout(orientation="vertical", spacing=dp(10),
@@ -182,12 +188,25 @@ class TrackerScreen(Screen):
         btn.bind(on_press=handler)
         return btn
 
-    # ------------------------------------------------------------ GPS / permisos
+    # ------------------------------------------------------------ datos / rutas
+    def _data_dir(self):
+        folder = getattr(app(), "user_data_dir", None)
+        if folder:
+            return folder
+        return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    def _weight(self):
+        try:
+            return float(app().store.data.get("weight_kg", 70.0) or 70.0)
+        except (TypeError, ValueError):
+            return 70.0
+
+    # ------------------------------------------------------------ inicio (permisos)
     def _on_start(self, *a):
-        if self.tracker.state in ("recording", "paused"):
+        if self._service_active or self.tracker.state in ("recording", "paused"):
             return
         if not is_android():
-            self._begin()
+            self._begin_simulated()
             return
         # Permisos en tiempo de ejecución (API verificada en la receta
         # `android` de p4a v2024.01.21: android.permissions).
@@ -195,7 +214,7 @@ class TrackerScreen(Screen):
             from android.permissions import (Permission, check_permission,
                                              request_permissions)
         except Exception:
-            self._begin()  # sin el módulo, el GPS igual intentará arrancar
+            self._begin_service()
             return
         try:
             granted = (check_permission(Permission.ACCESS_FINE_LOCATION)
@@ -203,72 +222,47 @@ class TrackerScreen(Screen):
         except Exception:
             granted = False
         if granted:
-            self._begin()
+            self._begin_service()
             return
         self.lbl_msg.text = "Pidiendo permisos de ubicación…"
         try:
             request_permissions(
                 [Permission.ACCESS_FINE_LOCATION,
-                 Permission.ACCESS_COARSE_LOCATION],
+                 Permission.ACCESS_COARSE_LOCATION,
+                 Permission.POST_NOTIFICATIONS],
                 self._on_permission_result)
         except Exception:
-            self._begin()
+            self._begin_service()
 
     def _on_permission_result(self, permissions, grant_results):
+        perms = list(permissions or [])
+        results = list(grant_results or [])
         Clock.schedule_once(
-            lambda dt: self._handle_permission_result(list(grant_results or [])))
+            lambda dt: self._handle_permission_result(perms, results))
 
-    def _handle_permission_result(self, grant_results):
-        if any(grant_results):
-            self._begin()
+    def _handle_permission_result(self, permissions, grant_results):
+        location_ok = any(
+            granted and perm in ("android.permission.ACCESS_FINE_LOCATION",
+                                 "android.permission.ACCESS_COARSE_LOCATION")
+            for perm, granted in zip(permissions, grant_results))
+        if location_ok:
+            self._begin_service()
         else:
             self.lbl_msg.text = (
                 "Permiso de ubicación denegado. Actívalo en Ajustes > "
                 "Aplicaciones > FutbolTrain > Permisos.")
             self._refresh()
 
-    def _begin(self):
+    # ------------------------------------------------------------ modo PC simulado
+    def _begin_simulated(self):
         now = time.time()
         self.tracker.start(now)
-        self._provider_status_text = ""
+        self._simulated = True
         self._set_keep_screen_on(True)
-        self._simulated = False
-        if is_android():
-            provider = PlyerProvider(self._on_provider_location,
-                                     self._on_provider_status)
-            if provider.start():
-                self._provider = provider
-            else:
-                self.tracker.finish(now)
-                self._set_keep_screen_on(False)
-                self.lbl_msg.text = "No se pudo iniciar el GPS del dispositivo."
-        else:
-            self._simulated = True
-            self._sim_iter = simulated_route()
-            self._sim_event = Clock.schedule_interval(self._sim_tick, 1.0)
-            self.lbl_msg.text = "Simulación en PC (sin GPS real): trote de 10 km/h."
+        self._sim_iter = simulated_route()
+        self._sim_event = Clock.schedule_interval(self._sim_tick, 1.0)
+        self.lbl_msg.text = "Simulación en PC (sin GPS real): trote de 10 km/h."
         self._refresh(now)
-
-    def _on_provider_location(self, point):
-        # plyer puede llamar desde otro hilo: pasar al hilo principal.
-        Clock.schedule_once(lambda dt, p=point: self._feed(p))
-
-    def _on_provider_status(self, args):
-        Clock.schedule_once(lambda dt, a=args: self._handle_status(a))
-
-    def _handle_status(self, args):
-        detail = str(args[1]) if len(args) > 1 else ""
-        if args and args[0] == "provider-disabled":
-            self._provider_status_text = "GPS desactivado en el sistema"
-        elif "temporarily-unavailable" in detail:
-            self._provider_status_text = "GPS temporalmente no disponible"
-        elif "out-of-service" in detail:
-            self._provider_status_text = "Sin servicio GPS (¿bajo techo?)"
-        elif "available" in detail:
-            self._provider_status_text = "GPS disponible, buscando señal…"
-        elif detail:
-            self._provider_status_text = "GPS: %s" % detail
-        self._refresh()
 
     def _sim_tick(self, dt):
         if self.tracker.state != "recording":
@@ -292,32 +286,167 @@ class TrackerScreen(Screen):
             self.lbl_msg.text = "Salto de GPS detectado (> 12 m/s): lectura ignorada."
         self._refresh()
 
+    # ------------------------------------------------------------ servicio (Android)
+    def _begin_service(self):
+        now = time.time()
+        self._session_id = str(time.time_ns())
+        self._simulated = False
+        # 1) Comando primero: cuando el servicio arranque, ya está en disco.
+        write_command(self._data_dir(), "start", self._session_id)
+        self._set_keep_screen_on(True)
+        # 2) Lanzar el servicio en primer plano (clase generada por p4a:
+        #    <paquete>.ServiceGps.start(ctx, icono, titulo, texto, argumento)).
+        try:
+            from jnius import autoclass
+            activity = autoclass('org.kivy.android.PythonActivity').mActivity
+            service_cls = autoclass('com.futboltrain.futboltrain.ServiceGps')
+            service_cls.start(activity, "", "FutbolTrain",
+                              "Registrando recorrido GPS…", self._data_dir())
+        except Exception:
+            self._set_keep_screen_on(False)
+            self.lbl_msg.text = "No se pudo iniciar el servicio GPS en segundo plano."
+            self._refresh()
+            return
+        self._service_active = True
+        self.lbl_state.text = "Iniciando servicio…"
+        self.lbl_signal.text = "Buscando señal GPS…"
+        self.lbl_msg.text = ("Grabando en segundo plano: podés apagar la "
+                             "pantalla y seguir entrenando.")
+        self._refresh_buttons("recording")
+        self._poll_snapshot()
+
+    def _service_command(self, action):
+        write_command(self._data_dir(), action, self._session_id)
+
+    def _poll_snapshot(self, dt=None):
+        if not is_android():
+            return
+        snap = read_snapshot(self._data_dir())
+        if not snap:
+            return
+        state = snap.get("state")
+        updated = float(snap.get("updated_at", 0) or 0)
+        if (state in ("recording", "paused") and updated
+                and time.time() - updated > STALE_SNAPSHOT_S):
+            snap = self._recover_stale(snap)
+        self._service_active = snap.get("state") in ("recording", "paused")
+        self._refresh_from_snapshot(snap)
+
+    def _recover_stale(self, snap):
+        """
+        El servicio murió a mitad de sesión: se rescata lo último
+        publicado en gps_live.json una sola vez (dedupe por session_id
+        en ProgressStore.add_gps_session) y se marca interrumpido.
+        """
+        now = time.time()
+        dist = float(snap.get("distance_m", 0) or 0)
+        elapsed = float(snap.get("elapsed_s", 0) or 0)
+        seg_start = snap.get("segment_start")
+        if snap.get("state") == "recording" and seg_start:
+            elapsed = float(snap.get("accum_s", 0) or 0) + max(now - float(seg_start), 0.0)
+        xp, titulos = (0, [])
+        if dist > 0:
+            xp, titulos = app().store.add_gps_session(
+                dist, elapsed, session_id=snap.get("session_id") or None)
+        recovered = dict(snap)
+        recovered.update({
+            "state": "finished",
+            "interrupted": True,
+            "updated_at": now,
+            "elapsed_s": elapsed,
+            "xp_awarded": xp,
+            "achievement_titles": titulos,
+        })
+        write_snapshot(self._data_dir(), recovered)
+        self.lbl_msg.text = "Sesión recuperada tras interrumpirse el servicio." + (
+            " (+%d XP)" % xp if xp else "")
+        return recovered
+
+    def _refresh_from_snapshot(self, snap):
+        now = time.time()
+        state = snap.get("state", "stopped")
+        elapsed = float(snap.get("elapsed_s", 0) or 0)
+        if state == "recording" and snap.get("segment_start"):
+            elapsed = float(snap.get("accum_s", 0) or 0) + max(
+                now - float(snap["segment_start"]), 0.0)
+        dist = float(snap.get("distance_m", 0) or 0)
+        weight = self._weight()
+        pace = ((elapsed / 60.0) / (dist / 1000.0)) if dist > 0 else None
+        calories = weight * (dist / 1000.0) * 1.05
+
+        self.lbl_state.text = ("Interrumpido" if snap.get("interrupted")
+                               else _STATE_LABELS.get(state, state))
+        acc = snap.get("last_accuracy_m")
+        if snap.get("simulated"):
+            signal = "Servicio en segundo plano (simulación)"
+        elif acc is not None:
+            acc = float(acc)
+            if acc <= 10:
+                signal = "Buena (±%.0f m)" % acc
+            elif acc <= 20:
+                signal = "Aceptable (±%.0f m)" % acc
+            else:
+                signal = "Débil (±%.0f m): se ignoran lecturas" % acc
+        elif snap.get("status_text"):
+            signal = str(snap["status_text"])
+        elif state == "recording":
+            signal = "Buscando señal GPS…"
+        else:
+            signal = "Sin señal todavía"
+        self.lbl_signal.text = signal
+
+        self.vals["distancia"].text = _fmt_distancia(dist)
+        self.vals["tiempo"].text = _fmt_tiempo(elapsed)
+        self.vals["vel_actual"].text = "%.1f km/h" % (
+            float(snap.get("current_speed_mps", 0) or 0) * 3.6)
+        self.vals["vel_max"].text = "%.1f km/h" % (
+            float(snap.get("max_speed_mps", 0) or 0) * 3.6)
+        self.vals["ritmo"].text = "%s min/km" % _fmt_ritmo(pace)
+        self.vals["calorias"].text = "%.0f kcal" % calories
+        self.route_canvas.set_route(snap.get("route", []))
+        self.lbl_weight.text = "Peso del perfil: %s kg · Cámbialo en Perfil" % (
+            _fmt_peso(weight))
+        if state == "finished" and snap.get("xp_awarded"):
+            msg = "Sesión finalizada · +%d XP" % int(snap["xp_awarded"])
+            titulos = snap.get("achievement_titles") or []
+            if titulos:
+                msg += " · Logro: %s" % titulos[0]
+            self.lbl_msg.text = msg
+        self._refresh_buttons(state)
+
     # ------------------------------------------------------------ acciones
     def _on_pause(self, *a):
-        if self.tracker.state == "recording":
+        if self._service_active:
+            self._service_command("pause")
+        elif self.tracker.state == "recording":
             self.tracker.pause(time.time())
             self._refresh()
 
     def _on_resume(self, *a):
-        if self.tracker.state == "paused":
+        if self._service_active:
+            self._service_command("resume")
+            self.lbl_msg.text = ""
+        elif self.tracker.state == "paused":
             self.tracker.resume(time.time())
             self.lbl_msg.text = ""
             self._refresh()
 
     def _on_finish(self, *a):
+        if self._service_active:
+            self._service_command("finish")
+            self._set_keep_screen_on(False)
+            self.lbl_msg.text = "Finalizando sesión GPS (servicio en segundo plano)…"
+            self._poll_snapshot()
+            return
         if self.tracker.state not in ("recording", "paused"):
             return
         now = time.time()
         snap = self.tracker.snapshot(now, self._weight())
         self.tracker.finish(now)
-        if self._provider is not None:
-            self._provider.stop()
-            self._provider = None
         if self._sim_event is not None:
             Clock.unschedule(self._sim_event)
             self._sim_event = None
         self._set_keep_screen_on(False)
-
         if snap["distance_m"] > 0:
             xp, titulos = app().store.add_gps_session(
                 snap["distance_m"], snap["elapsed_s"])
@@ -333,7 +462,7 @@ class TrackerScreen(Screen):
 
     # ------------------------------------------------------------ pantalla encendida
     def _set_keep_screen_on(self, on):
-        """FLAG_KEEP_SCREEN_ON + WakeLock parcial (solo Android, Fase 2)."""
+        """FLAG_KEEP_SCREEN_ON + WakeLock parcial (solo Android)."""
         if not is_android():
             return
         try:
@@ -375,15 +504,9 @@ class TrackerScreen(Screen):
     def release_wake_lock(self):
         self._set_keep_screen_on(False)
 
-    # ------------------------------------------------------------ UI
-    def _weight(self):
-        try:
-            return float(app().store.data.get("weight_kg", 70.0) or 70.0)
-        except (TypeError, ValueError):
-            return 70.0
-
-    def _refresh_buttons(self):
-        state = self.tracker.state
+    # ------------------------------------------------------------ UI (modo local PC)
+    def _refresh_buttons(self, state=None):
+        state = state or self.tracker.state
         allowed = {
             "stopped": {"start"},
             "finished": {"start"},
@@ -402,6 +525,8 @@ class TrackerScreen(Screen):
                 btn.color = rgba(MUTED)
 
     def _refresh(self, now=None):
+        if self._service_active:
+            return  # manda el snapshot del servicio
         now = time.time() if now is None else now
         snap = self.tracker.snapshot(now, self._weight())
         self.lbl_state.text = _STATE_LABELS.get(snap["state"], snap["state"])
@@ -433,9 +558,21 @@ class TrackerScreen(Screen):
             snap["pace_min_per_km"])
         self.vals["calorias"].text = "%.0f kcal" % snap["calories_kcal"]
         self.route_canvas.set_route(snap["route"])
-        self.lbl_weight.text = "Peso del perfil: %g kg · Cámbialo en Perfil" % (
-            self._weight())
+        self.lbl_weight.text = "Peso del perfil: %s kg · Cámbialo en Perfil" % (
+            _fmt_peso(self._weight()))
         self._refresh_buttons()
 
+    # ------------------------------------------------------------ ciclo de pantalla
     def on_enter(self, *a):
-        self._refresh()
+        if is_android():
+            self._poll_snapshot()
+            if self._poll_event is None:
+                self._poll_event = Clock.schedule_interval(
+                    lambda dt: self._poll_snapshot(), 1.0)
+        else:
+            self._refresh()
+
+    def on_leave(self, *a):
+        if self._poll_event is not None:
+            Clock.unschedule(self._poll_event)
+            self._poll_event = None

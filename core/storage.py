@@ -46,6 +46,7 @@ def _default():
             "gps_sessions": 0,
             "gps_best_distance_m": 0.0,
             "gps_sessions_log": [],
+            "gps_finalized_sessions": [],
             "mission_claims": {}}
 
 
@@ -275,10 +276,14 @@ class ProgressStore:
         self.save()
         return (True, MISSION_XP, titles)
 
-    def add_gps_session(self, distance_m, elapsed_s):
+    def add_gps_session(self, distance_m, elapsed_s, session_id=None):
         """
         Registra una sesión GPS finalizada: totales, mejor distancia,
         XP por distancia/tiempo y logros. Devuelve (xp, titulos_nuevos).
+
+        Con session_id (Fase 3) es idempotente: si esa sesión ya fue
+        finalizada (por el servicio o por recuperación al volver a la
+        app), no vuelve a sumar nada.
         """
         try:
             dist = float(distance_m)
@@ -286,6 +291,9 @@ class ProgressStore:
         except (TypeError, ValueError):
             return (0, [])
         if dist < 0 or elapsed <= 0:
+            return (0, [])
+        finalized = self.data.setdefault("gps_finalized_sessions", [])
+        if session_id and session_id in finalized:
             return (0, [])
         xp = gps_xp(dist, elapsed)
         self.data["xp"] = int(self.data.get("xp", 0) or 0) + xp
@@ -301,6 +309,8 @@ class ProgressStore:
             "distance_m": dist,
             "elapsed_s": elapsed,
         })
+        if session_id:
+            finalized.append(session_id)
         titles = self._sync_achievements()
         self.save()
         return (xp, titles)
