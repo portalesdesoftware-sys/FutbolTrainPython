@@ -14,10 +14,15 @@ FutbolTrainPython/
 ├── main.py                  # Solo arranque de la app
 ├── core/
 │   ├── trainings.py         # Datos de entrenamientos por posición
-│   └── storage.py           # Progreso local (progress.json, compatible)
+│   ├── storage.py           # Progreso local (progress.json, compatible)
+│   ├── tracker.py           # Haversine, filtros GPS y métricas (puro, testeable)
+│   ├── gps_provider.py      # plyer GPS en Android / ruta simulada en PC
+│   └── progression.py       # XP, niveles, rangos, logros y misiones semanales
 ├── ui/
 │   ├── widgets.py           # Widgets responsive y helpers visuales
-│   └── screens.py           # Inicio, Posiciones, Entrenamiento, Detalle, Progreso, Perfil
+│   ├── screens.py           # Inicio, Posiciones, Entrenamiento, Detalle, Progreso, Perfil
+│   └── tracker_screen.py    # Pantalla Tracker GPS en vivo
+├── tests/                   # Pruebas de tracker y progresión (unittest, sin Kivy)
 ├── buildozer.spec           # Configuración para generar el APK
 ├── requirements.txt         # kivy==2.3.0
 └── .github/workflows/android.yml  # Compila el APK en la nube (GitHub)
@@ -26,11 +31,20 @@ FutbolTrainPython/
 ## 1) Probar en PC (Windows)
 
 ```powershell
-pip install kivy==2.3.0
+pip install kivy==2.3.0 plyer==2.1.0
 python main.py
 ```
 
 Se abre una ventana con la app. No necesitas Android Studio para esto.
+(Usa Python 3.11/3.12: Kivy 2.3.0 no trae ruedas para versiones más nuevas.)
+
+**Tracker GPS en PC:** abre *Tracker GPS* desde Inicio y pulsa Iniciar: se usa una **ruta simulada** (trote suave en circuito) para probar distancia, ritmo, calorías y la ruta en canvas sin GPS real.
+
+**Tests (sin Kivy, solo lógica):**
+
+```powershell
+python -m unittest discover -s tests -v
+```
 
 ## 2) Generar el APK con un doble clic: `crear_apk_android.bat` (GitHub Actions)
 

@@ -22,6 +22,7 @@ from kivy.uix.screenmanager import ScreenManager
 from core.storage import ProgressStore
 from ui.screens import (DetailScreen, HomeScreen, PositionsScreen,
                         ProfileScreen, ProgressScreen, TrainingScreen)
+from ui.tracker_screen import TrackerScreen
 
 
 class FutbolTrainApp(App):
@@ -39,7 +40,15 @@ class FutbolTrainApp(App):
         sm.add_widget(DetailScreen(name="detail"))
         sm.add_widget(ProgressScreen(name="progress"))
         sm.add_widget(ProfileScreen(name="profile"))
+        sm.add_widget(TrackerScreen(name="tracker"))
         return sm
+
+    def on_stop(self):
+        # Si se cierra la app grabando, soltar el WakeLock del tracker.
+        try:
+            self.root.get_screen("tracker").release_wake_lock()
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":

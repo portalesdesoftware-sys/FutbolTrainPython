@@ -18,10 +18,36 @@ import json
 import os
 from datetime import date, timedelta
 
+from core.progression import (ACHIEVEMENT_BY_ID, BLOCK_BONUS_XP,
+                              DAILY_CATEGORY_BONUS_XP, EXERCISE_INDEX,
+                              MISSION_XP, POSITION_BONUS_XP, build_stats,
+                              evaluate_achievements, exercise_xp, gps_xp,
+                              mission_progress, position_exercise_ids,
+                              block_exercise_ids, weekly_missions,
+                              weekly_stats)
+
 
 def _default():
     return {"completed": {}, "totalCompleted": 0, "streak": 0,
-            "lastDate": None, "byPosition": {}, "player_name": "Jugador"}
+            "lastDate": None, "byPosition": {}, "player_name": "Jugador",
+            # Fase 2 (aditiva y compatible): peso para estimar calorías.
+            # En progress.json viejos esta clave no existe y rige el default.
+            "weight_kg": 70.0,
+            # Sistema de progresión (aditivo y compatible).
+            "xp": 0,
+            "awarded_exercises": {},
+            "awarded_blocks": {},
+            "awarded_positions": {},
+            "daily_category_awards": {},
+            "award_dates": {},
+            "achievements": {},
+            "gps_total_distance_m": 0.0,
+            "gps_total_time_s": 0.0,
+            "gps_sessions": 0,
+            "gps_best_distance_m": 0.0,
+            "gps_sessions_log": [],
+            "mission_claims": {}}
+
 
 
 def _parse_fecha(valor):
@@ -37,6 +63,8 @@ class ProgressStore:
     def __init__(self, path):
         self.path = path
         self.data = _default()
+        # Detalle del último otorgamiento (para mensajes en la UI).
+        self.last_award = {"exercise_xp": 0, "bonus_xp": 0, "achievements": []}
         self.load()
 
     # ---------------------------------------------------------- persistencia
@@ -50,6 +78,10 @@ class ProgressStore:
             self.data = _default()
         # Al abrir la app, una racha de hace más de un día ya no cuenta.
         self._expirar_racha()
+        # Migración suave de saves previos al sistema de progresión.
+        if self._backfill_awards():
+            self._sync_achievements()
+            self.save()
 
     def save(self):
         try:
@@ -95,6 +127,8 @@ class ProgressStore:
         else:
             completed.pop(exercise_id, None)
 
+        self.last_award = {"exercise_xp": 0, "bonus_xp": 0, "achievements": []}
+
         if now_done:
             hoy = date.today()
             last = self.data.get("lastDate")
@@ -106,6 +140,43 @@ class ProgressStore:
                 self.data["streak"] = 1
             self.data["lastDate"] = hoy.isoformat()
 
+            # XP anti-repetición: solo la primera vez de cada ejercicio,
+            # más bonus por variedad (categoría nueva hoy, bloque y
+            # posición completados por primera vez). Desmarcar no quita XP
+            # ni permite farmear volviendo a marcar.
+            awarded = self.data.setdefault("awarded_exercises", {})
+            if exercise_id not in awarded:
+                hoy_iso = hoy.isoformat()
+                base = exercise_xp(exercise_id)
+                bonus = 0
+                awarded[exercise_id] = True
+                self.data.setdefault("award_dates", {})[exercise_id] = hoy_iso
+                ex = EXERCISE_INDEX.get(exercise_id)
+                if ex:
+                    category = ex["category"]
+                    daily = self.data.setdefault("daily_category_awards", {})
+                    cats_today = daily.setdefault(hoy_iso, [])
+                    if category not in cats_today:
+                        cats_today.append(category)
+                        bonus += DAILY_CATEGORY_BONUS_XP
+                    block_ids = block_exercise_ids(position_key, category)
+                    block_key = "%s:%s" % (position_key, category)
+                    awarded_blocks = self.data.setdefault("awarded_blocks", {})
+                    if (block_ids and block_key not in awarded_blocks
+                            and all(completed.get(i) for i in block_ids)):
+                        awarded_blocks[block_key] = hoy_iso
+                        bonus += BLOCK_BONUS_XP
+                    pos_ids = position_exercise_ids(position_key)
+                    awarded_positions = self.data.setdefault(
+                        "awarded_positions", {})
+                    if (pos_ids and position_key not in awarded_positions
+                            and all(completed.get(i) for i in pos_ids)):
+                        awarded_positions[position_key] = hoy_iso
+                        bonus += POSITION_BONUS_XP
+                self.data["xp"] = int(self.data.get("xp", 0) or 0) + base + bonus
+                self.last_award = {"exercise_xp": base, "bonus_xp": bonus,
+                                   "achievements": []}
+
         # Conteo por posición según el prefijo del id (p-, d-, m-, dl-).
         prefix = {"portero": "p-", "defensa": "d-",
                   "centrocampista": "m-", "delantero": "dl-"}.get(position_key, "")
@@ -113,8 +184,126 @@ class ProgressStore:
         by_pos[position_key] = sum(1 for k in completed if k.startswith(prefix))
 
         self.data["totalCompleted"] = len(completed)
+        titles = self._sync_achievements()
+        if titles:
+            self.last_award["achievements"] = titles
         self.save()
         return now_done
+
+    # ---------------------------------------------------------- progresión
+    def _backfill_awards(self):
+        """
+        Migración suave: ejercicios ya completados en saves viejos cuentan
+        para el XP (con su fecha = lastDate si existe) y los bonus de
+        bloque/posición ya logrados quedan marcados, sin doble conteo.
+        """
+        completed = self.data.get("completed", {}) or {}
+        awarded = self.data.setdefault("awarded_exercises", {})
+        changed = False
+        for eid in list(completed.keys()):
+            if eid not in awarded:
+                awarded[eid] = True
+                self.data["xp"] = int(self.data.get("xp", 0) or 0) \
+                    + exercise_xp(eid)
+                if self.data.get("lastDate"):
+                    self.data.setdefault("award_dates", {})[eid] = \
+                        self.data["lastDate"]
+                changed = True
+        awarded_blocks = self.data.setdefault("awarded_blocks", {})
+        awarded_positions = self.data.setdefault("awarded_positions", {})
+        for pos_key in ("portero", "defensa", "centrocampista", "delantero"):
+            pos_ids = position_exercise_ids(pos_key)
+            for category in ("calentamiento", "tecnica", "tactica",
+                             "fisico", "enfriamiento"):
+                bkey = "%s:%s" % (pos_key, category)
+                bids = block_exercise_ids(pos_key, category)
+                if (bids and bkey not in awarded_blocks
+                        and all(completed.get(i) for i in bids)):
+                    awarded_blocks[bkey] = self.data.get("lastDate") or \
+                        date.today().isoformat()
+                    self.data["xp"] = int(self.data.get("xp", 0) or 0) \
+                        + BLOCK_BONUS_XP
+                    changed = True
+            if (pos_ids and pos_key not in awarded_positions
+                    and all(completed.get(i) for i in pos_ids)):
+                awarded_positions[pos_key] = self.data.get("lastDate") or \
+                    date.today().isoformat()
+                self.data["xp"] = int(self.data.get("xp", 0) or 0) \
+                    + POSITION_BONUS_XP
+                changed = True
+        return changed
+
+    def _sync_achievements(self):
+        stats = build_stats(self.data)
+        new_ids = evaluate_achievements(stats, self.data.get("achievements", {}))
+        if not new_ids:
+            return []
+        ach = self.data.setdefault("achievements", {})
+        hoy = date.today().isoformat()
+        titles = []
+        for aid in new_ids:
+            ach[aid] = hoy
+            titles.append(ACHIEVEMENT_BY_ID.get(aid, (None, aid))[1])
+        return titles
+
+    def sync_progression(self):
+        """Expira la racha, desbloquea logros que correspondan y guarda."""
+        self._expirar_racha()
+        titles = self._sync_achievements()
+        if titles:
+            self.save()
+        return titles
+
+    def claim_mission(self, mission_instance_id):
+        """
+        Reclama la recompensa de una misión semanal completada.
+        Devuelve (ok, xp_otorgado, titulos_de_logros_nuevos).
+        """
+        missions = {m["instance_id"]: m
+                    for m in weekly_missions(date.today())}
+        mission = missions.get(mission_instance_id)
+        claims = self.data.setdefault("mission_claims", {})
+        if not mission or mission_instance_id in claims:
+            return (False, 0, [])
+        stats = weekly_stats(self.data, date.today())
+        _cur, _tgt, complete = mission_progress(mission, stats)
+        if not complete:
+            return (False, 0, [])
+        claims[mission_instance_id] = date.today().isoformat()
+        self.data["xp"] = int(self.data.get("xp", 0) or 0) + MISSION_XP
+        titles = self._sync_achievements()
+        self.save()
+        return (True, MISSION_XP, titles)
+
+    def add_gps_session(self, distance_m, elapsed_s):
+        """
+        Registra una sesión GPS finalizada: totales, mejor distancia,
+        XP por distancia/tiempo y logros. Devuelve (xp, titulos_nuevos).
+        """
+        try:
+            dist = float(distance_m)
+            elapsed = float(elapsed_s)
+        except (TypeError, ValueError):
+            return (0, [])
+        if dist < 0 or elapsed <= 0:
+            return (0, [])
+        xp = gps_xp(dist, elapsed)
+        self.data["xp"] = int(self.data.get("xp", 0) or 0) + xp
+        self.data["gps_total_distance_m"] = float(
+            self.data.get("gps_total_distance_m", 0) or 0) + dist
+        self.data["gps_total_time_s"] = float(
+            self.data.get("gps_total_time_s", 0) or 0) + elapsed
+        self.data["gps_sessions"] = int(self.data.get("gps_sessions", 0) or 0) + 1
+        self.data["gps_best_distance_m"] = max(
+            float(self.data.get("gps_best_distance_m", 0) or 0), dist)
+        self.data.setdefault("gps_sessions_log", []).append({
+            "date": date.today().isoformat(),
+            "distance_m": dist,
+            "elapsed_s": elapsed,
+        })
+        titles = self._sync_achievements()
+        self.save()
+        return (xp, titles)
 
     def reset(self):
         name = self.data.get("player_name", "Jugador")
@@ -125,3 +314,15 @@ class ProgressStore:
     def set_name(self, name):
         self.data["player_name"] = name.strip() or "Jugador"
         self.save()
+
+    def set_weight(self, weight_kg):
+        """Guarda el peso del perfil (kg) para el cálculo de calorías."""
+        try:
+            w = float(str(weight_kg).replace(",", "."))
+        except (TypeError, ValueError):
+            return False
+        if not (20.0 <= w <= 300.0):
+            return False
+        self.data["weight_kg"] = w
+        self.save()
+        return True

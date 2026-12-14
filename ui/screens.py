@@ -12,6 +12,10 @@ from kivy.uix.screenmanager import Screen
 from kivy.uix.textinput import TextInput
 from kivy.uix.widget import Widget
 
+from datetime import date
+
+from core.progression import (ACHIEVEMENTS, level_for_xp, mission_progress,
+                              rank_for_level, weekly_missions, weekly_stats)
 from core.trainings import (CATEGORY_COLORS, CATEGORY_LABELS, POSITIONS,
                             POSITION_BY_KEY, TRAININGS_BY_POSITION)
 from ui.widgets import (ACCENT, BG, CARD, DANGER, DANGER_SOFT, MUTED,
@@ -88,16 +92,36 @@ class HomeScreen(Screen):
                                        color="#ffffff", halign="center")
         self.lbl_hero_streak = mk_label("0", size=20, bold=True,
                                         color="#ffffff", halign="center")
+        self.lbl_hero_level = mk_label("1", size=20, bold=True,
+                                       color="#ffffff", halign="center")
         for val, cap in ((self.lbl_hero_total, "completados"),
-                         (self.lbl_hero_streak, "racha (días)")):
+                         (self.lbl_hero_streak, "racha (días)"),
+                         (self.lbl_hero_level, "nivel")):
             cell = BoxLayout(orientation="vertical", spacing=0)
             cell.add_widget(val)
             cell.add_widget(mk_label(cap.upper(), size=10, bold=True,
                                      color="#ffffff", alpha=0.7, halign="center"))
             stats_row.add_widget(cell)
         hero.add_widget(stats_row)
+        self.hero_bar = FancyProgressBar(color_hex=ACCENT, height=dp(8))
+        hero.add_widget(self.hero_bar)
         hero.bind(minimum_height=hero.setter("height"))
         content.add_widget(hero)
+
+        gps_card = RoundedCard(orientation="vertical", spacing=dp(8),
+                               padding=(dp(16), dp(14)), size_hint_y=None)
+        gps_card.add_widget(mk_label("Tracker GPS", size=17, bold=True))
+        gps_card.add_widget(mk_label(
+            "Registra distancia, tiempo, ritmo y la ruta en pantalla "
+            "mientras entrenas.", size=13, color=MUTED))
+        btn_gps = RoundedButton(bg=SUCCESS, radius=14, text="Abrir tracker GPS",
+                                font_size=sp(15), size_hint_y=None,
+                                height=dp(50))
+        btn_gps.bind(on_press=lambda *a: setattr(
+            self.manager, "current", "tracker"))
+        gps_card.add_widget(btn_gps)
+        gps_card.bind(minimum_height=gps_card.setter("height"))
+        content.add_widget(gps_card)
 
         content.add_widget(section_title("Elige tu posición"))
         self.pos_list = BoxLayout(orientation="vertical", spacing=dp(12),
@@ -120,9 +144,12 @@ class HomeScreen(Screen):
 
     def on_enter(self, *a):
         store = app().store
-        store.refresh_streak()  # la racha expira si pasó más de un día
+        store.sync_progression()  # expira la racha y desbloquea logros
         self.lbl_hero_total.text = str(store.data.get("totalCompleted", 0))
         self.lbl_hero_streak.text = str(store.data.get("streak", 0))
+        _lvl, _cur, _nxt = level_for_xp(store.data.get("xp", 0))
+        self.lbl_hero_level.text = str(_lvl)
+        self.hero_bar.set_value(_cur, _nxt)
         self.pos_list.clear_widgets()
         for pos in POSITIONS:
             self.pos_list.add_widget(position_card(
@@ -429,6 +456,43 @@ class ProgressScreen(Screen):
         self.pos_progress.bind(minimum_height=self.pos_progress.setter("height"))
         self.content.add_widget(self.pos_progress)
 
+        # --- Sistema de progresión: nivel, misiones y logros reales ---
+        self.content.add_widget(section_title("Tu progresión"))
+        prog_card = RoundedCard(orientation="vertical", spacing=dp(8),
+                                padding=(dp(16), dp(14)), size_hint_y=None)
+        prog_row = BoxLayout(orientation="horizontal", spacing=dp(12),
+                             size_hint_y=None, height=dp(64))
+        self.level_badge = Avatar(size=(dp(64), dp(64)))
+        prog_row.add_widget(self.level_badge)
+        prog_texts = BoxLayout(orientation="vertical", spacing=dp(2),
+                               size_hint_y=None)
+        self.lbl_rank = mk_label("Principiante", size=18, bold=True)
+        self.lbl_level_sub = mk_label("Nivel 1", size=13, color=MUTED)
+        prog_texts.add_widget(self.lbl_rank)
+        prog_texts.add_widget(self.lbl_level_sub)
+        prog_texts.bind(minimum_height=prog_texts.setter("height"))
+        prog_row.add_widget(prog_texts)
+        prog_card.add_widget(prog_row)
+        self.prog_bar = FancyProgressBar(color_hex=ACCENT, height=dp(9))
+        prog_card.add_widget(self.prog_bar)
+        self.lbl_xp_text = mk_label("", size=13, color=MUTED)
+        prog_card.add_widget(self.lbl_xp_text)
+        prog_card.bind(minimum_height=prog_card.setter("height"))
+        self.content.add_widget(prog_card)
+
+        self.content.add_widget(section_title("Misiones de esta semana"))
+        self.mission_list = BoxLayout(orientation="vertical", spacing=dp(12),
+                                      size_hint_y=None)
+        self.mission_list.bind(minimum_height=self.mission_list.setter("height"))
+        self.content.add_widget(self.mission_list)
+
+        self.content.add_widget(section_title("Logros"))
+        self.achievement_list = BoxLayout(orientation="vertical", spacing=dp(10),
+                                          size_hint_y=None)
+        self.achievement_list.bind(
+            minimum_height=self.achievement_list.setter("height"))
+        self.content.add_widget(self.achievement_list)
+
         reset = RoundedButton(bg=DANGER_SOFT, radius=16, text_color=DANGER,
                               text="Restablecer progreso", font_size=sp(15),
                               size_hint_y=None, height=dp(52))
@@ -475,9 +539,99 @@ class ProgressScreen(Screen):
         btn_ok.bind(on_press=_do_reset)
         popup.open()
 
+    def _claim_mission(self, instance_id):
+        ok, _xp, _titulos = app().store.claim_mission(instance_id)
+        if ok:
+            self.on_enter()
+
+    def _refresh_progression(self):
+        store = app().store
+        xp = int(store.data.get("xp", 0) or 0)
+        lvl, cur, nxt = level_for_xp(xp)
+        self.level_badge.set_letter(str(lvl))
+        self.lbl_rank.text = rank_for_level(lvl)
+        self.lbl_level_sub.text = "Nivel %d" % lvl
+        self.prog_bar.set_value(cur, nxt)
+        self.lbl_xp_text.text = "%d XP en total · Te faltan %d XP para el nivel %d" % (
+            xp, nxt - cur, lvl + 1)
+
+        # Misiones semanales rotativas (cambian cada semana).
+        hoy = date.today()
+        stats = weekly_stats(store.data, hoy)
+        claims = store.data.get("mission_claims", {}) or {}
+        self.mission_list.clear_widgets()
+        for mission in weekly_missions(hoy):
+            current, target, complete = mission_progress(mission, stats)
+            card = RoundedCard(orientation="vertical", spacing=dp(6),
+                               padding=(dp(14), dp(12)), size_hint_y=None)
+            card.add_widget(mk_label(mission["title"], size=15, bold=True))
+            card.add_widget(mk_label(mission["desc"], size=13, color=MUTED))
+            bar = FancyProgressBar(
+                color_hex=SUCCESS if complete else PRIMARY, height=dp(8))
+            bar.set_value(current, target)
+            card.add_widget(bar)
+            bottom = BoxLayout(orientation="horizontal", spacing=dp(10),
+                               size_hint_y=None, height=dp(40))
+            if mission["metric"] == "gps_distance_this_week":
+                prog_txt = "%.2f / %.0f km" % (current / 1000.0, target / 1000.0)
+            else:
+                prog_txt = "%d / %d" % (int(current), int(target))
+            bottom.add_widget(mk_label(prog_txt, size=13, bold=True,
+                                       color=PRIMARY))
+            if mission["instance_id"] in claims:
+                bottom.add_widget(ChipLabel(
+                    text="Reclamado ✓", bg=SUCCESS + "1f", fg=SUCCESS,
+                    font_size=sp(12), bold=True, color=rgba(SUCCESS)))
+            elif complete:
+                btn_claim = RoundedButton(
+                    bg=SUCCESS, radius=12, text="Reclamar +%d XP" % mission["reward_xp"],
+                    font_size=sp(13), size_hint=(None, None),
+                    size=(dp(150), dp(38)))
+                btn_claim.bind(on_press=lambda *a, mid=mission["instance_id"]:
+                               self._claim_mission(mid))
+                bottom.add_widget(btn_claim)
+            else:
+                bottom.add_widget(ChipLabel(
+                    text="En curso", bg="#eef2f7", fg=MUTED,
+                    font_size=sp(12), bold=True, color=rgba(MUTED)))
+            card.add_widget(bottom)
+            card.bind(minimum_height=card.setter("height"))
+            self.mission_list.add_widget(card)
+
+        # Logros reales (desbloqueados por condiciones sobre tus datos).
+        ach = store.data.get("achievements", {}) or {}
+        self.achievement_list.clear_widgets()
+        for aid, title, desc, symbol, _cond in ACHIEVEMENTS:
+            unlocked_date = ach.get(aid)
+            card = RoundedCard(orientation="horizontal", spacing=dp(12),
+                               padding=(dp(12), dp(10)), size_hint_y=None)
+            tile = RoundedCard(bg=PRIMARY if unlocked_date else "#e5e7eb",
+                               radius=22, shadow=False,
+                               orientation="vertical", padding=(dp(2), dp(9)),
+                               size_hint=(None, None), size=(dp(44), dp(44)))
+            tile.add_widget(mk_label(
+                symbol, size=18, bold=True,
+                color="#ffffff" if unlocked_date else MUTED, halign="center"))
+            card.add_widget(tile)
+            texts = BoxLayout(orientation="vertical", spacing=dp(2),
+                              size_hint_y=None)
+            texts.add_widget(mk_label(
+                title, size=15, bold=True,
+                color=TEXT if unlocked_date else MUTED))
+            texts.add_widget(mk_label(desc, size=12, color=MUTED))
+            estado = ("Desbloqueado el %s" % unlocked_date
+                      if unlocked_date else "Bloqueado")
+            texts.add_widget(mk_label(
+                estado, size=12, bold=True,
+                color=SUCCESS if unlocked_date else MUTED))
+            texts.bind(minimum_height=texts.setter("height"))
+            card.add_widget(texts)
+            card.bind(minimum_height=card.setter("height"))
+            self.achievement_list.add_widget(card)
+
     def on_enter(self, *a):
         store = app().store
-        store.refresh_streak()  # la racha expira si pasó más de un día
+        store.sync_progression()  # expira la racha y desbloquea logros
         d = store.data
         self.lbl_total.text = str(d.get("totalCompleted", 0))
         self.lbl_streak.text = str(d.get("streak", 0))
@@ -501,6 +655,7 @@ class ProgressScreen(Screen):
             card.add_widget(bar)
             card.bind(minimum_height=card.setter("height"))
             self.pos_progress.add_widget(card)
+        self._refresh_progression()
 
 
 # ---------------------------------------------------------------- Perfil
@@ -534,6 +689,15 @@ class ProfileScreen(Screen):
                                     size_hint_y=None, height=dp(54),
                                     padding=(dp(12), dp(14)))
         card.add_widget(self.input_name)
+        card.add_widget(mk_label("PESO (KG)", size=11, bold=True, color=MUTED))
+        self.input_weight = TextInput(
+            text="70", font_size=sp(16), foreground_color=rgba(TEXT),
+            cursor_color=rgba(PRIMARY), multiline=False, input_type="number",
+            size_hint_y=None, height=dp(54), padding=(dp(12), dp(14)))
+        card.add_widget(self.input_weight)
+        card.add_widget(mk_label(
+            "Se usa para estimar las calorías del tracker GPS.",
+            size=12, color=MUTED))
         card.bind(minimum_height=card.setter("height"))
         self.content.add_widget(card)
 
@@ -568,12 +732,23 @@ class ProfileScreen(Screen):
         self.add_widget(root)
 
     def _save(self, *a):
+        store = app().store
+        if not store.set_weight(self.input_weight.text):
+            self.lbl_saved.color = rgba(DANGER)
+            self.lbl_saved.text = "Revisa el peso: debe estar entre 20 y 300 kg."
+            return
         name = self.input_name.text.strip() or "Jugador"
-        app().store.set_name(name)
+        store.set_name(name)
         self.avatar.set_letter(name)
+        self.lbl_saved.color = rgba(SUCCESS)
         self.lbl_saved.text = "Perfil guardado. ¡Hola %s, sigue entrenando!" % name
 
     def on_enter(self, *a):
         name = app().store.data.get("player_name", "Jugador")
         self.input_name.text = name
         self.avatar.set_letter(name)
+        try:
+            w = float(app().store.data.get("weight_kg", 70.0) or 70.0)
+        except (TypeError, ValueError):
+            w = 70.0
+        self.input_weight.text = ("%g" % w)

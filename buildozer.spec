@@ -9,12 +9,16 @@ package.domain = com.futboltrain
 source.dir = .
 source.include_exts = py,png,jpg,kv,json,md
 version = 1.0.0
-requirements = python3,kivy==2.3.0
+# plyer==2.1.0: GPS (verificado en su fuente: gps.configure/start/stop).
+# android: receta de p4a que trae android.permissions (permisos en runtime);
+# kivy/pyjnius no la incluyen en sus dependencias, por eso va explícita.
+requirements = python3,kivy==2.3.0,plyer==2.1.0,android
 orientation = portrait
 fullscreen = 0
 
 # Android
-android.permissions = INTERNET
+# Fase 2: ubicación (runtime + manifest) y WakeLock (pantalla encendida).
+android.permissions = INTERNET,ACCESS_FINE_LOCATION,ACCESS_COARSE_LOCATION,WAKE_LOCK
 android.api = 33
 android.minapi = 21
 android.ndk = 25b

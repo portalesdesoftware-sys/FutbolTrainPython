@@ -7,7 +7,7 @@ reajustan al ancho disponible.
 import time
 
 from kivy.app import App
-from kivy.graphics import Color, Ellipse, Rectangle, RoundedRectangle
+from kivy.graphics import Color, Ellipse, Line, Rectangle, RoundedRectangle
 from kivy.metrics import dp, sp
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
@@ -228,7 +228,9 @@ class Avatar(FloatLayout):
         self.lbl.text_size = self.size
 
     def set_letter(self, text):
-        self.lbl.text = (text.strip()[:1].upper() or "J")
+        # Acepta 1-2 caracteres (inicial del nombre o número de nivel).
+        t = str(text).strip()
+        self.lbl.text = (t[:2].upper() if t else "J")
 
 
 # ---------------------------------------------------------------- helpers
@@ -350,3 +352,88 @@ def screen_root():
 
 def app():
     return App.get_running_app()
+
+
+class RouteCanvas(Widget):
+    """
+    Dibuja la ruta GPS en un canvas de Kivy (sin mapas online).
+    Normaliza lat/lon al rectángulo disponible, traza la polilínea y
+    marca inicio (verde) y punto actual (ámbar).
+    """
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self._route = []
+        self._lbl = Label(
+            text="La ruta aparecerá aquí mientras grabas.",
+            font_size=sp(13), color=rgba(MUTED),
+            halign="center", valign="middle")
+        self.add_widget(self._lbl)
+        with self.canvas:
+            self._grid_col = Color(0.10, 0.14, 0.22, 0.09)
+            self._grid = [Line(width=dp(1)) for _ in range(10)]
+            self._line_col = Color(*rgba(PRIMARY))
+            self._line = Line(width=dp(2.5))
+            self._start_col = Color(*rgba(SUCCESS))
+            self._start = Ellipse(size=(0, 0))
+            self._end_col = Color(*rgba(ACCENT))
+            self._end = Ellipse(size=(0, 0))
+        self.bind(pos=self._upd, size=self._upd)
+        self._upd()
+
+    def set_route(self, points):
+        self._route = list(points)
+        self._lbl.opacity = 0 if len(self._route) >= 1 else 1
+        self._upd()
+
+    def clear(self):
+        self.set_route([])
+
+    def _upd(self, *a):
+        self._lbl.pos = self.pos
+        self._lbl.size = self.size
+        self._lbl.text_size = self.size
+        # Grilla de fondo (efecto mapa, sin conexión a internet).
+        _pad = dp(16)
+        _iw = max(self.width - 2 * _pad, dp(10))
+        _ih = max(self.height - 2 * _pad, dp(10))
+        for _idx, _gl in enumerate(self._grid):
+            _f = (_idx % 5 + 1) / 6.0
+            if _idx < 5:
+                _x = self.pos[0] + _pad + _iw * _f
+                _gl.points = [_x, self.pos[1] + _pad,
+                              _x, self.pos[1] + self.height - _pad]
+            else:
+                _y = self.pos[1] + _pad + _ih * _f
+                _gl.points = [self.pos[0] + _pad, _y,
+                              self.pos[0] + self.width - _pad, _y]
+        if not self._route:
+            self._line.points = []
+            self._start.size = (0, 0)
+            self._end.size = (0, 0)
+            return
+        pad = dp(16)
+        inner_w = max(self.width - 2 * pad, dp(10))
+        inner_h = max(self.height - 2 * pad, dp(10))
+        lats = [p[0] for p in self._route]
+        lons = [p[1] for p in self._route]
+        min_lat, max_lat = min(lats), max(lats)
+        min_lon, max_lon = min(lons), max(lons)
+        range_lat = max_lat - min_lat
+        range_lon = max_lon - min_lon
+
+        def _map(lat, lon):
+            fx = ((lon - min_lon) / range_lon) if range_lon > 0 else 0.5
+            fy = ((lat - min_lat) / range_lat) if range_lat > 0 else 0.5
+            return (self.pos[0] + pad + fx * inner_w,
+                    self.pos[1] + pad + fy * inner_h)
+
+        pts = [_map(lat, lon) for lat, lon in self._route]
+        self._line.points = [coord for pt in pts for coord in pt]
+        dot = dp(12)
+        sx, sy = pts[0]
+        self._start.pos = (sx - dot / 2, sy - dot / 2)
+        self._start.size = (dot, dot)
+        ex, ey = pts[-1]
+        self._end.pos = (ex - dot / 2, ey - dot / 2)
+        self._end.size = (dot, dot)
