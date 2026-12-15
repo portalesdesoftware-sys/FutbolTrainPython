@@ -66,6 +66,19 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install "buildozer==1.5.0" "cython==0.29.37" virtualenv
 
+      # Cache de dependencias Gradle: sin esto, cada run vuelve a bajar de
+      # Maven Central y a veces responde 429 (Too Many Requests) por el IP
+      # compartido de los runners (paso en el run 49434254441).
+      - name: Cache de Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('buildozer.spec') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
       - name: Compilar APK con Buildozer
         # OJO: no pre-crear ~/.buildozer/android/platform/android-sdk.
         # El 'yes' responde el "Accept? (y/N)" de sdkmanager dentro de p4a
@@ -76,7 +89,15 @@ jobs:
         # docstring de la receta libffi de p4a: ese macro lo define el
         # paquete libltdl-dev, que no estaba en la lista de apt.
         run: |
-          yes | buildozer android debug
+          for intento in 1 2 3; do
+            echo "Intento de compilacion $intento..."
+            if yes | buildozer android debug; then
+              exit 0
+            fi
+            echo "Fallo el intento $intento; reintentando en 30 s (Buildozer reusa lo ya compilado)..."
+            sleep 30
+          done
+          exit 1
 
       - name: Subir APK
         uses: actions/upload-artifact@v4
