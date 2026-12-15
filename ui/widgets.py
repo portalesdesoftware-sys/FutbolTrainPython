@@ -4,11 +4,12 @@ Widgets y helpers visuales de FutbolTrain (Kivy 2.3.0).
 Responsive: medidas en dp/sp, layouts flexibles y textos que se
 reajustan al ancho disponible.
 """
+import math
 import sys
 import time
 
 from kivy.app import App
-from kivy.graphics import Arc, Color, Ellipse, Line, Rectangle, RoundedRectangle
+from kivy.graphics import Color, Ellipse, Line, Rectangle, RoundedRectangle
 from kivy.metrics import dp, sp
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
@@ -580,11 +581,14 @@ class TimerRing(FloatLayout):
         super().__init__(**kw)
         self._frac = 0.0
         self._color_hex = ring_color or ACCENT
+        # Sin kivy.graphics.Arc (no existe en Kivy 2.3.0): el anillo se
+        # dibuja con Line calculando los puntos del círculo, igual que
+        # la polilínea de la ruta GPS del tracker.
         with self.canvas:
             self._track_col = Color(*rgba(BORDER))
-            self._track = Arc(thickness=dp(10))
+            self._track = Line(width=dp(10))
             self._prog_col = Color(*rgba(self._color_hex))
-            self._prog = Arc(thickness=dp(10))
+            self._prog = Line(width=dp(10))
         self._lbl_time = Label(text="00:00", font_size=sp(42), bold=True,
                                color=rgba(TEXT), halign="center",
                                valign="middle")
@@ -605,16 +609,24 @@ class TimerRing(FloatLayout):
         self._prog_col.rgba = rgba(self._color_hex)
         self._upd()
 
+    def _circle_points(self, cx, cy, r, frac):
+        steps = 72
+        pts = []
+        for i in range(steps + 1):
+            ang = math.radians(90 - 360 * frac * i / steps)
+            pts.append(cx + r * math.cos(ang))
+            pts.append(cy + r * math.sin(ang))
+        return pts
+
     def _upd(self, *a):
-        for arc in (self._track, self._prog):
-            arc.pos = self.pos
-            arc.size = self.size
-        self._track.angle_start = 90
-        self._track.angle_end = -270
-        self._prog.angle_start = 90
-        self._prog.angle_end = 90 - 360 * self._frac
         cx = self.pos[0] + self.width / 2.0
         cy = self.pos[1] + self.height / 2.0
+        r = max(min(self.width, self.height) / 2.0 - dp(6), dp(10))
+        self._track.points = self._circle_points(cx, cy, r, 1.0)
+        if self._frac > 0:
+            self._prog.points = self._circle_points(cx, cy, r, self._frac)
+        else:
+            self._prog.points = []
         lw = self.width * 0.62
         self._lbl_time.pos = (cx - lw / 2, cy - dp(6))
         self._lbl_time.size = (lw, dp(52))

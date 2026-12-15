@@ -66,6 +66,11 @@ class SplashScreen(Screen):
         self._event = Clock.schedule_interval(self._tick, 0.05)
 
     def _tick(self, dt):
+        # Si ya navegaron a otra pantalla, no robar el foco de vuelta a Inicio.
+        if self.manager is None or self.manager.current_screen is not self:
+            Clock.unschedule(self._event)
+            self._event = None
+            return False
         self._progress = min(self._progress + 0.09, 1.0)
         self.bar.set_value(int(self._progress * 100), 100)
         if self._progress >= 1.0:

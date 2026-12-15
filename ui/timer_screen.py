@@ -198,6 +198,8 @@ class TimerScreen(Screen):
 
     @staticmethod
     def _vibrate(segundos):
+        if not is_android():
+            return  # plyer no tiene vibrador en desktop (y su fallback loguea)
         try:
             from plyer import vibrator
             if vibrator.exists():
@@ -266,7 +268,9 @@ class TimerScreen(Screen):
 
     # ------------------------------------------------------------ tick / UI
     def _tick(self, dt):
-        if self.manager is None or self.manager.current_screen is not self:
+        # Sin guarda de pantalla actual a propósito: el temporizador debe
+        # seguir y sonar aunque el usuario esté en otra pantalla (app abierta).
+        if self.manager is None:
             return
         now = time.time()
         events = self.session.tick(now)
