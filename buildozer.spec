@@ -7,7 +7,7 @@ title = FutbolTrain
 package.name = futboltrain
 package.domain = com.futboltrain
 source.dir = .
-source.include_exts = py,png,jpg,kv,json,md
+source.include_exts = py,png,jpg,kv,json,md,wav
 version = 1.0.0
 # plyer==2.1.0: GPS (verificado en su fuente: gps.configure/start/stop).
 # android: receta de p4a que trae android.permissions (permisos en runtime);
@@ -19,7 +19,7 @@ fullscreen = 0
 # Android
 # Fase 2: ubicación (runtime + manifest) y WakeLock (pantalla encendida).
 # Fase 3: servicio en primer plano (gps) + notificación.
-android.permissions = INTERNET,ACCESS_FINE_LOCATION,ACCESS_COARSE_LOCATION,WAKE_LOCK,FOREGROUND_SERVICE,FOREGROUND_SERVICE_LOCATION,POST_NOTIFICATIONS
+android.permissions = INTERNET,ACCESS_FINE_LOCATION,ACCESS_COARSE_LOCATION,WAKE_LOCK,FOREGROUND_SERVICE,FOREGROUND_SERVICE_LOCATION,POST_NOTIFICATIONS,VIBRATE
 android.api = 33
 android.minapi = 21
 android.ndk = 25b
@@ -38,6 +38,13 @@ p4a.branch = v2024.01.21
 # Genera la clase Java com.futboltrain.futboltrain.ServiceGps en el
 # proceso :service_gps, con notificación foreground automática.
 services = gps:service/gps_main.py:foreground
+# Icono y presplash (claves verificadas en buildozer 1.5.0,
+# default.spec:46-94 y targets/android.py:1138-1148).
+icon.filename = assets/icon.png
+icon.adaptive_foreground.filename = assets/icon_fg.png
+icon.adaptive_background.filename = assets/icon_bg.png
+presplash.filename = assets/presplash.png
+android.presplash_color = #1e3a8a
 
 [buildozer]
 log_level = 2

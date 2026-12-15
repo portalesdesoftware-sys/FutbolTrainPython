@@ -50,6 +50,8 @@ python -m unittest discover -s tests -v
 
 **Fase 4 — historial y estadísticas:** cada sesión GPS guarda fecha, distancia, tiempo, velocidad media/máxima, ruta y origen (`gps`/`simulado_pc`) en `progress.json`. La pantalla Progreso muestra resumen de esta semana y este mes (con la comparación anterior), gráfico de barras de los últimos 7 días, récords (mejor distancia, mejor día, sesión más larga, velocidad máxima), historial de las últimas sesiones y la **meta semanal** en metros (editable en Perfil, default 10 km). Las sesiones anteriores a la Fase 4 se migran desde el log liviano sin duplicar.
 
+**Fase 5 — acabado profesional:** temporizador de series/descanso (`core/timer.py` + pantalla con anillo, beep `assets/beep.wav` y vibración con `plyer.vibrator` al cambiar de fase; pantalla encendida mientras corre), **modo oscuro** conmutable al instante desde Perfil (persistente en `progress.json`), pantalla de carga propia al abrir la app y, a nivel Android, icono con variantes adaptativas + presplash (`buildozer.spec`: `icon.filename`, `icon.adaptive_foreground.filename`, `icon.adaptive_background.filename`, `presplash.filename`, `android.presplash_color`). Los logros ya se desbloquean de verdad desde la progresión (Fase 2).
+
 ## 2) Generar el APK con un doble clic: `crear_apk_android.bat` (GitHub Actions)
 
 En la carpeta del proyecto haz doble clic en **`crear_apk_android.bat`**. No compila en tu PC: usa la nube de GitHub.

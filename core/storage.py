@@ -51,7 +51,9 @@ def _default():
             "mission_claims": {},
             # Fase 4 (aditivo): historial rico de sesiones y meta semanal.
             "sessions": [],
-            "weekly_goal_m": 10000.0}
+            "weekly_goal_m": 10000.0,
+            # Fase 5 (aditivo): modo oscuro (se aplica al instante).
+            "dark_mode": False}
 
 
 
@@ -355,6 +357,12 @@ class ProgressStore:
         titles = self._sync_achievements()
         self.save()
         return (xp, titles)
+
+    def set_dark_mode(self, on):
+        """Modo oscuro de la interfaz (persistente)."""
+        self.data["dark_mode"] = bool(on)
+        self.save()
+        return True
 
     def set_weekly_goal_m(self, meters):
         """Meta semanal de distancia en metros (válido: 1 a 200 km)."""

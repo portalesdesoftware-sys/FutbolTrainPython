@@ -4,10 +4,11 @@ Widgets y helpers visuales de FutbolTrain (Kivy 2.3.0).
 Responsive: medidas en dp/sp, layouts flexibles y textos que se
 reajustan al ancho disponible.
 """
+import sys
 import time
 
 from kivy.app import App
-from kivy.graphics import Color, Ellipse, Line, Rectangle, RoundedRectangle
+from kivy.graphics import Arc, Color, Ellipse, Line, Rectangle, RoundedRectangle
 from kivy.metrics import dp, sp
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
@@ -17,21 +18,55 @@ from kivy.uix.scrollview import ScrollView
 from kivy.uix.widget import Widget
 
 # ---------------------------------------------------------------- paleta
-PRIMARY = "#1e3a8a"
-PRIMARY_DARK = "#16295e"
-PRIMARY_SOFT = "#e8eefb"
-ACCENT = "#f59e0b"
-SUCCESS = "#0e9f6e"
-SUCCESS_SOFT = "#e3f6ee"
-WARNING = "#d97706"
-WARNING_SOFT = "#fef3e2"
-DANGER = "#dc2626"
-DANGER_SOFT = "#feecec"
-CARD = "#ffffff"
-BG = "#f5f7fa"
-TEXT = "#17233b"
-MUTED = "#64748b"
-BORDER = "#e2e8f0"
+_LIGHT = {
+    "PRIMARY": "#1e3a8a", "PRIMARY_DARK": "#16295e", "PRIMARY_SOFT": "#e8eefb",
+    "ACCENT": "#f59e0b", "SUCCESS": "#0e9f6e", "SUCCESS_SOFT": "#e3f6ee",
+    "WARNING": "#d97706", "WARNING_SOFT": "#fef3e2",
+    "DANGER": "#dc2626", "DANGER_SOFT": "#feecec",
+    "CARD": "#ffffff", "BG": "#f5f7fa", "TEXT": "#17233b",
+    "MUTED": "#64748b", "BORDER": "#e2e8f0",
+}
+_DARK = {
+    "PRIMARY": "#3b82f6", "PRIMARY_DARK": "#2563eb", "PRIMARY_SOFT": "#1e3a5f",
+    "ACCENT": "#f59e0b", "SUCCESS": "#10b981", "SUCCESS_SOFT": "#123a2d",
+    "WARNING": "#f59e0b", "WARNING_SOFT": "#3a2a12",
+    "DANGER": "#f87171", "DANGER_SOFT": "#3f1d1d",
+    "CARD": "#1e293b", "BG": "#0f172a", "TEXT": "#f1f5f9",
+    "MUTED": "#94a3b8", "BORDER": "#334155",
+}
+
+PRIMARY = _LIGHT["PRIMARY"]
+PRIMARY_DARK = _LIGHT["PRIMARY_DARK"]
+PRIMARY_SOFT = _LIGHT["PRIMARY_SOFT"]
+ACCENT = _LIGHT["ACCENT"]
+SUCCESS = _LIGHT["SUCCESS"]
+SUCCESS_SOFT = _LIGHT["SUCCESS_SOFT"]
+WARNING = _LIGHT["WARNING"]
+WARNING_SOFT = _LIGHT["WARNING_SOFT"]
+DANGER = _LIGHT["DANGER"]
+DANGER_SOFT = _LIGHT["DANGER_SOFT"]
+CARD = _LIGHT["CARD"]
+BG = _LIGHT["BG"]
+TEXT = _LIGHT["TEXT"]
+MUTED = _LIGHT["MUTED"]
+BORDER = _LIGHT["BORDER"]
+
+
+def apply_theme(dark=False):
+    """
+    Aplica la paleta clara u oscura a este módulo y a las pantallas ya
+    importadas (que trajeron los nombres con `from ui.widgets import ...`).
+    Quien llama debe reconstruir la jerarquía de widgets para que los
+    canvas ya dibujados tomen los colores nuevos (ver App en main.py).
+    """
+    palette = _DARK if dark else _LIGHT
+    globals().update(palette)
+    for mod_name in ("ui.screens", "ui.tracker_screen", "ui.timer_screen"):
+        mod = sys.modules.get(mod_name)
+        if mod is not None:
+            for key, value in palette.items():
+                setattr(mod, key, value)
+    return palette
 
 
 def rgba(hexcolor, alpha=1.0):
@@ -63,8 +98,10 @@ def paint(widget, hexcolor):
 class RoundedButton(Button):
     """Botón con fondo redondeado dibujado en canvas (sin textura)."""
 
-    def __init__(self, bg=PRIMARY, radius=16, pressed_scale=0.84,
+    def __init__(self, bg=None, radius=16, pressed_scale=0.84,
                  text_color="#ffffff", **kw):
+        if bg is None:
+            bg = PRIMARY
         kw.setdefault("background_normal", "")
         kw.setdefault("background_down", "")
         kw.setdefault("border", (0, 0, 0, 0))
@@ -95,7 +132,9 @@ class RoundedButton(Button):
 class CircleButton(Button):
     """Botón circular (para el check de ejercicios)."""
 
-    def __init__(self, bg=PRIMARY, text_color="#ffffff", **kw):
+    def __init__(self, bg=None, text_color="#ffffff", **kw):
+        if bg is None:
+            bg = PRIMARY
         kw.setdefault("background_normal", "")
         kw.setdefault("background_down", "")
         kw.setdefault("border", (0, 0, 0, 0))
@@ -125,7 +164,9 @@ class CircleButton(Button):
 class RoundedCard(BoxLayout):
     """Tarjeta con esquinas redondeadas y sombra suave."""
 
-    def __init__(self, bg=CARD, radius=18, shadow=True, **kw):
+    def __init__(self, bg=None, radius=18, shadow=True, **kw):
+        if bg is None:
+            bg = CARD
         super().__init__(**kw)
         self._shadow = shadow
         with self.canvas.before:
@@ -168,7 +209,11 @@ class ChipLabel(Label):
 class FancyProgressBar(Widget):
     """Barra de progreso pill dibujada en canvas (responsive al ancho)."""
 
-    def __init__(self, color_hex=PRIMARY, track_hex="#e2e8f0", **kw):
+    def __init__(self, color_hex=None, track_hex=None, **kw):
+        if color_hex is None:
+            color_hex = PRIMARY
+        if track_hex is None:
+            track_hex = BORDER
         kw.setdefault("size_hint_y", None)
         kw.setdefault("height", dp(10))
         super().__init__(**kw)
@@ -234,8 +279,10 @@ class Avatar(FloatLayout):
 
 
 # ---------------------------------------------------------------- helpers
-def mk_label(text, size=15, color=TEXT, bold=False, halign="left", alpha=1.0):
+def mk_label(text, size=15, color=None, bold=False, halign="left", alpha=1.0):
     """Label con wrap automático: se ajusta al ancho disponible (responsive)."""
+    if color is None:
+        color = TEXT
     lbl = Label(text=text, font_size=sp(size), color=rgba(color, alpha),
                 bold=bold, halign=halign, valign="middle",
                 size_hint_y=None, height=sp(size) + dp(8))
@@ -518,3 +565,60 @@ class BarChart(FloatLayout):
             day_lbl.pos = (self.pos[0] + slot_w * i, self.pos[1] + dp(4))
             day_lbl.size = (slot_w, dp(20))
             day_lbl.text_size = day_lbl.size
+
+
+class TimerRing(FloatLayout):
+    """
+    Anillo del temporizador (Fase 5): pista + arco de progreso en canvas
+    y etiquetas centrales de tiempo y fase. Tamaño fijo en dp, escala
+    con la densidad; el arco se dibuja según el ancho/alto reales.
+    """
+
+    def __init__(self, ring_color=None, **kw):
+        kw.setdefault("size_hint", (None, None))
+        kw.setdefault("size", (dp(230), dp(230)))
+        super().__init__(**kw)
+        self._frac = 0.0
+        self._color_hex = ring_color or ACCENT
+        with self.canvas:
+            self._track_col = Color(*rgba(BORDER))
+            self._track = Arc(thickness=dp(10))
+            self._prog_col = Color(*rgba(self._color_hex))
+            self._prog = Arc(thickness=dp(10))
+        self._lbl_time = Label(text="00:00", font_size=sp(42), bold=True,
+                               color=rgba(TEXT), halign="center",
+                               valign="middle")
+        self._lbl_phase = Label(text="LISTO", font_size=sp(13), bold=True,
+                                color=rgba(MUTED), halign="center",
+                                valign="middle")
+        self.add_widget(self._lbl_time)
+        self.add_widget(self._lbl_phase)
+        self.bind(pos=self._upd, size=self._upd)
+        self._upd()
+
+    def set_value(self, frac, time_text, phase_text, color_hex=None):
+        if color_hex:
+            self._color_hex = color_hex
+        self._frac = min(max(float(frac or 0), 0.0), 1.0)
+        self._lbl_time.text = time_text
+        self._lbl_phase.text = phase_text
+        self._prog_col.rgba = rgba(self._color_hex)
+        self._upd()
+
+    def _upd(self, *a):
+        for arc in (self._track, self._prog):
+            arc.pos = self.pos
+            arc.size = self.size
+        self._track.angle_start = 90
+        self._track.angle_end = -270
+        self._prog.angle_start = 90
+        self._prog.angle_end = 90 - 360 * self._frac
+        cx = self.pos[0] + self.width / 2.0
+        cy = self.pos[1] + self.height / 2.0
+        lw = self.width * 0.62
+        self._lbl_time.pos = (cx - lw / 2, cy - dp(6))
+        self._lbl_time.size = (lw, dp(52))
+        self._lbl_time.text_size = self._lbl_time.size
+        self._lbl_phase.pos = (cx - lw / 2, cy - dp(36))
+        self._lbl_phase.size = (lw, dp(24))
+        self._lbl_phase.text_size = self._lbl_phase.size

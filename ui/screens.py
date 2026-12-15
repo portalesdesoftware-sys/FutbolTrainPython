@@ -9,6 +9,7 @@ from kivy.metrics import dp, sp
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.popup import Popup
 from kivy.uix.screenmanager import Screen
+from kivy.uix.switch import Switch
 from kivy.uix.textinput import TextInput
 from kivy.uix.widget import Widget
 
@@ -155,6 +156,21 @@ class HomeScreen(Screen):
         gps_card.add_widget(btn_gps)
         gps_card.bind(minimum_height=gps_card.setter("height"))
         content.add_widget(gps_card)
+
+        timer_card = RoundedCard(orientation="vertical", spacing=dp(8),
+                                 padding=(dp(16), dp(14)), size_hint_y=None)
+        timer_card.add_widget(mk_label("Temporizador", size=17, bold=True))
+        timer_card.add_widget(mk_label(
+            "Series y descansos con sonido y vibración al cambiar de fase.",
+            size=13, color=MUTED))
+        btn_timer_home = RoundedButton(
+            bg=PRIMARY, radius=14, text="Abrir temporizador",
+            font_size=sp(15), size_hint_y=None, height=dp(50))
+        btn_timer_home.bind(on_press=lambda *a: setattr(
+            self.manager, "current", "timer"))
+        timer_card.add_widget(btn_timer_home)
+        timer_card.bind(minimum_height=timer_card.setter("height"))
+        content.add_widget(timer_card)
 
         content.add_widget(section_title("Elige tu posición"))
         self.pos_list = BoxLayout(orientation="vertical", spacing=dp(12),
@@ -413,6 +429,15 @@ class DetailScreen(Screen):
         self.content.add_widget(desc_card)
         self.content.add_widget(tiles)
         self.content.add_widget(self.btn_toggle)
+        self.lbl_award = mk_label("", size=13, bold=True, color=SUCCESS,
+                                  halign="center")
+        self.content.add_widget(self.lbl_award)
+        btn_timer = RoundedButton(
+            bg=PRIMARY_SOFT, radius=14, text_color=PRIMARY,
+            text="Temporizador de series", font_size=sp(15),
+            size_hint_y=None, height=dp(50))
+        btn_timer.bind(on_press=lambda *a: self._open_timer())
+        self.content.add_widget(btn_timer)
         root.add_widget(self.scroll)
         self.add_widget(root)
 
@@ -445,10 +470,30 @@ class DetailScreen(Screen):
                                 else "Marcar como completado")
         self.btn_toggle.set_bg(WARNING if done else PRIMARY)
 
+    def _open_timer(self):
+        timer_screen = self.manager.get_screen("timer")
+        timer_screen.return_to = "detail"
+        timer_screen.configure(exercise=self.exercise)
+        self.manager.current = "timer"
+
     def _toggle(self, *a):
         if self.exercise:
-            app().store.toggle(self.exercise["id"], self.position_key)
+            store = app().store
+            store.toggle(self.exercise["id"], self.position_key)
             self._fill()
+            award = getattr(store, "last_award", {}) or {}
+            total_xp = int(award.get("exercise_xp", 0) or 0) \
+                + int(award.get("bonus_xp", 0) or 0)
+            if total_xp > 0:
+                msg = "+%d XP" % total_xp
+                if award.get("bonus_xp"):
+                    msg += " (incluye bonus por variedad)"
+                logros = award.get("achievements") or []
+                if logros:
+                    msg += " · ¡Logro: %s!" % logros[0]
+                self.lbl_award.text = msg
+            elif self.exercise and not store.is_completed(self.exercise["id"]):
+                self.lbl_award.text = "Ejercicio marcado como pendiente."
 
 
 # ---------------------------------------------------------------- Progreso
@@ -877,6 +922,7 @@ class ProfileScreen(Screen):
         card.add_widget(mk_label("NOMBRE", size=11, bold=True, color=MUTED))
         self.input_name = TextInput(text="Jugador", font_size=sp(16),
                                     foreground_color=rgba(TEXT),
+                                    background_color=rgba(CARD),
                                     cursor_color=rgba(PRIMARY),
                                     multiline=False,
                                     size_hint_y=None, height=dp(54),
@@ -885,18 +931,38 @@ class ProfileScreen(Screen):
         card.add_widget(mk_label("PESO (KG)", size=11, bold=True, color=MUTED))
         self.input_weight = TextInput(
             text="70", font_size=sp(16), foreground_color=rgba(TEXT),
+            background_color=rgba(CARD),
             cursor_color=rgba(PRIMARY), multiline=False, input_type="number",
             size_hint_y=None, height=dp(54), padding=(dp(12), dp(14)))
         card.add_widget(self.input_weight)
         card.add_widget(mk_label("META SEMANAL (KM)", size=11, bold=True, color=MUTED))
         self.input_goal = TextInput(
             text="10", font_size=sp(16), foreground_color=rgba(TEXT),
+            background_color=rgba(CARD),
             cursor_color=rgba(PRIMARY), multiline=False, input_type="number",
             size_hint_y=None, height=dp(54), padding=(dp(12), dp(14)))
         card.add_widget(self.input_goal)
         card.add_widget(mk_label(
             "Se usa para estimar las calorías del tracker GPS.",
             size=12, color=MUTED))
+        theme_row = BoxLayout(orientation="horizontal", spacing=dp(10),
+                              size_hint_y=None, height=dp(56))
+        theme_texts = BoxLayout(orientation="vertical", spacing=dp(2),
+                                size_hint_y=None)
+        theme_texts.add_widget(mk_label("Modo oscuro", size=15, bold=True))
+        theme_texts.add_widget(mk_label("Se aplica al instante", size=12,
+                                        color=MUTED))
+        theme_texts.bind(minimum_height=theme_texts.setter("height"))
+        theme_row.add_widget(theme_texts)
+        self.switch_dark = Switch(size_hint=(None, None), size=(dp(64), dp(36)))
+        try:
+            _dark_on = bool(app().store.data.get("dark_mode"))
+        except Exception:
+            _dark_on = False
+        self.switch_dark.active = _dark_on
+        self.switch_dark.bind(on_active=self._on_theme_switch)
+        theme_row.add_widget(self.switch_dark)
+        card.add_widget(theme_row)
         card.bind(minimum_height=card.setter("height"))
         self.content.add_widget(card)
 
@@ -925,10 +991,20 @@ class ProfileScreen(Screen):
             ach_row.add_widget(ach)
         ach_row.bind(minimum_height=ach_row.setter("height"))
         self.content.add_widget(ach_row)
+        self.lbl_ach_summary = mk_label("", size=13, color=MUTED,
+                                       halign="center")
+        self.content.add_widget(self.lbl_ach_summary)
 
         root.add_widget(self.scroll)
         root.add_widget(bottom_nav(self, "profile"))
         self.add_widget(root)
+
+    def _on_theme_switch(self, instance, value):
+        store = app().store
+        store.set_dark_mode(bool(value))
+        rebuild = getattr(app(), "apply_theme_rebuild", None)
+        if rebuild is not None:
+            rebuild(bool(value))
 
     def _save(self, *a):
         store = app().store
@@ -962,3 +1038,16 @@ class ProfileScreen(Screen):
         except (TypeError, ValueError):
             g = 10.0
         self.input_goal.text = ("%g" % g)
+        ach = app().store.data.get("achievements", {}) or {}
+        if ach:
+            ultima_key = max(ach, key=lambda k: ach[k])
+            ultimo_titulo = next(
+                (t for aid, t, _d, _s, _c in ACHIEVEMENTS if aid == ultima_key),
+                ultima_key)
+            self.lbl_ach_summary.text = (
+                "Logros desbloqueados: %d de %d · Último: %s (%s)" % (
+                    len(ach), len(ACHIEVEMENTS), ultimo_titulo,
+                    ach[ultima_key]))
+        else:
+            self.lbl_ach_summary.text = (
+                "Logros desbloqueados: 0 de %d · ¡A entrenar!" % len(ACHIEVEMENTS))
